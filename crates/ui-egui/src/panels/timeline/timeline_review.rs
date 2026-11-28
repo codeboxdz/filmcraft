@@ -21,6 +21,7 @@ use super::Layout;
 
 const LANE_H: f32 = 18.0;
 const HIT_LANE_H: f32 = 18.0;
+const WAVE_H: f32 = 24.0;
 const MAX_BAND_H: f32 = 144.0;
 
 /// Every topic, not just the 34 in the spec's v1 launch scope. The other nine are human-only, not
@@ -31,7 +32,7 @@ fn all_topic_slugs() -> impl Iterator<Item = &'static str> {
 
 /// The band's height for the current annotations, capped so the tracks keep most of the panel.
 pub(crate) fn band_height(app: &FilmcraftApp) -> f32 {
-    HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H)
+    HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H) + WAVE_H
 }
 
 /// Which end of an annotation span a drag is moving.
@@ -166,7 +167,13 @@ fn snapped_x(app: &FilmcraftApp, layout: &Layout, ms: i64) -> f32 {
 
 fn hit_rect(app: &FilmcraftApp, layout: &Layout, y: f32, hit: &HitSpan, min_width: f32) -> Option<Rect> {
     let x0 = snapped_x(app, layout, hit.start_ms).max(layout.content.min.x);
+    if x0 >= layout.content.max.x {
+        return None; // culled before the second frame conversion
+    }
     let x1 = snapped_x(app, layout, hit.end_ms).min(layout.content.max.x);
+    if x1 <= layout.content.min.x {
+        return None;
+    }
     let x1 = (x1 + min_width.min(layout.content.max.x - x0)).min(layout.content.max.x);
     if x1 <= x0 {
         return None;
@@ -229,7 +236,7 @@ pub(crate) fn wheel(app: &mut FilmcraftApp, pointer: egui::Pos2, delta_y: f32, b
     }
     let lanes = lanes(app);
     let total = lanes.len() as f32 * LANE_H;
-    let ann_band_h = (band.height() - HIT_LANE_H).max(0.0);
+    let ann_band_h = (band.height() - HIT_LANE_H - WAVE_H).max(0.0);
     let max = (total - ann_band_h).max(0.0);
     let scroll = &mut app.ui.review_panel.lane_scroll;
     *scroll = (*scroll + delta_y).clamp(0.0, max);
@@ -242,8 +249,11 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
         return;
     }
     let hit_band = Rect::from_min_max(whole.min, pos2(whole.max.x, whole.min.y + HIT_LANE_H));
-    let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), whole.max);
+    let band_end = whole.max.y - WAVE_H;
+    let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), pos2(whole.max.x, band_end.max(whole.min.y + HIT_LANE_H)));
+    let wave_band = Rect::from_min_max(pos2(whole.min.x, band_end), whole.max);
     paint_hits(app, painter, layout, hit_band, t);
+    paint_wave(app, painter, layout, wave_band, t);
     if band.height() <= 0.0 {
         return;
     }
@@ -346,6 +356,54 @@ fn paint_hits(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &Layout, 
     }
 }
 
+/// The waveform from `review/preview/peaks.json`. Missing peaks draw nothing (the Review panel
+/// says why). Real peaks can exceed 1.0; values at or above 1.0 fill the band and are not invented
+/// or renormalised against an arbitrary maximum.
+fn paint_wave(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &Layout, band: Rect, t: Tokens) {
+    if band.height() <= 0.0 {
+        return;
+    }
+    let Some(peaks) = app.ui.review_panel.detail.as_ref().and_then(|d| d.peaks.as_ref()) else { return };
+    let Some(duration) = peaks.duration_ms.filter(|d| *d > 0) else { return };
+    if peaks.values.is_empty() {
+        return;
+    }
+    let clipped = painter.with_clip_rect(band.intersect(layout.content));
+    let mid = band.center().y;
+    let half = band.height() / 2.0 - 2.0;
+    clipped.line_segment([pos2(band.min.x, mid), pos2(band.max.x, mid)], Stroke::new(1.0, t.plot_grid));
+    let x_from = band.min.x.max(layout.content.min.x);
+    let x_to = band.max.x.min(layout.content.max.x);
+    let n = peaks.values.len() as f64;
+    for x in (x_from.floor() as i32..x_to.ceil() as i32).step_by(1) {
+        let xf = x as f32;
+        let time_a = layout.tick_at(xf.max(layout.content.min.x)).seconds() * 1000.0;
+        let time_b = layout.tick_at((xf + 1.0).min(layout.content.max.x)).seconds() * 1000.0;
+        let a = (time_a / duration as f64 * n).floor().max(0.0) as usize;
+        let b = (time_b / duration as f64 * n).ceil().max(0.0) as usize;
+        if a >= peaks.values.len() {
+            break;
+        }
+        let b = b.min(peaks.values.len());
+        if b <= a {
+            continue;
+        }
+        let mut lo = f32::INFINITY;
+        let mut hi = f32::NEG_INFINITY;
+        for v in &peaks.values[a..b] {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
+        }
+        if !lo.is_finite() {
+            continue;
+        }
+        let y_hi = mid - (hi.min(1.0) * half);
+        let y_lo = mid - (lo.min(1.0) * half);
+        clipped.line_segment([pos2(xf, y_hi), pos2(xf, y_lo.max(y_hi))], Stroke::new(1.0, t.accent));
+    }
+    app.auto.add("timeline.review.waveform", band, "Waveform");
+}
+
 /// The on-screen rectangle of one visible span. A two-second span is a fraction of a pixel when
 /// the whole cut is in view, so it gets a small floor to stay visible and clickable; the stored
 /// time is unchanged.
@@ -369,7 +427,8 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
         return;
     }
     let hit_band = Rect::from_min_max(whole.min, pos2(whole.max.x, whole.min.y + HIT_LANE_H));
-    let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), whole.max);
+    let band_end = whole.max.y - WAVE_H;
+    let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), pos2(whole.max.x, band_end.max(whole.min.y + HIT_LANE_H)));
     if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
         && let Some(drag) = app.tl.review_drag.as_mut()
     {

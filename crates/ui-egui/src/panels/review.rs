@@ -344,12 +344,19 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
             }
         });
     }
-    tab_bar(app, ui, state, &detail);
-    let rows = rows(&detail, state.tab);
-    make_button(app, ui, state, &rows);
-    list(app, ui, state, &rows);
-    annotation_list(app, ui, state);
-    inspector(app, ui, state);
+    // Everything below the header lives in one scroll area: at a small dock size the suggestion
+    // list, the annotation list and the inspector are all reachable without resizing the panel.
+    egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
+        tab_bar(app, ui, state, &detail);
+        let rows = rows(&detail, state.tab);
+        make_button(app, ui, state, &rows);
+        list(app, ui, state, &rows);
+        annotation_list(app, ui, state);
+        inspector(app, ui, state);
+        if detail.peaks.is_none() {
+            ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
+        }
+    });
 }
 
 /// The smallest way to create and step back through annotations: buttons above the list.
@@ -420,7 +427,7 @@ fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
             text.push_str(tl!(" · segment timing (not mute-safe)"));
         }
         let selected = state.selected_annotation.as_deref() == Some(id.as_str());
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.clip_rect().width().max(1.0), ROW_HEIGHT), egui::Sense::click());
         if selected || response.hovered() {
             ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
         }
@@ -455,7 +462,8 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     let status = ann.get("state").and_then(Value::as_str).unwrap_or("draft").to_string();
     let locale = state.detail.as_ref().and_then(|d| d.summary.language.as_deref()).unwrap_or("en").to_string();
 
-    egui::CollapsingHeader::new(tl!("Inspector")).default_open(true).show(ui, |ui| {
+    let reveal = state.inspector_focus;
+    let header = egui::CollapsingHeader::new(tl!("Inspector")).default_open(true).show(ui, |ui| {
         ui.label(egui::RichText::new(&id).color(t.text_dim));
         ui.horizontal(|ui| {
             for (value, label) in [("validated", "Validate"), ("disputed", "Dispute"), ("draft", "Draft")] {
@@ -489,33 +497,37 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
                 egui::TextEdit::singleline(buffer)
                     .id(egui::Id::unique(format!("review.inspector.description.{loc}")))
                     .hint_text(tlf!("Description ({loc})", loc = loc))
-                    .desired_width(ui.available_width()),
+                    .desired_width((ui.clip_rect().width() - 16.0).max(40.0)),
             );
             app.auto.add_response(&format!("review.inspector.description.{loc}"), &response, tl!("Description"));
-            if state.inspector_focus && loc == locale {
+            if reveal && loc == locale {
                 response.request_focus();
-                state.inspector_focus = false;
             }
             ui.label(egui::RichText::new(tlf!("{n}/140", n = chars)).color(if chars > 140 { t.danger } else { t.text_dim }));
         }
         for (loc, buffer) in [("en", &mut state.inspector_detail_en), ("fr", &mut state.inspector_detail_fr)] {
-            let response = ui.add(egui::TextEdit::singleline(buffer).hint_text(tlf!("Detail ({loc})", loc = loc)).desired_width(ui.available_width()));
+            let response = ui
+                .add(egui::TextEdit::singleline(buffer).hint_text(tlf!("Detail ({loc})", loc = loc)).desired_width((ui.clip_rect().width() - 16.0).max(40.0)));
             app.auto.add_response(&format!("review.inspector.detail.{loc}"), &response, tl!("Detail"));
         }
         let save = ui.add(egui::Button::new(tl!("Save annotation text")));
         app.auto.add_response("review.inspector.save", &save, tl!("Save annotation text"));
         if save.clicked() {
-            run_annotation_command(
-                app,
-                state,
-                "review.updateAnnotation",
-                json!({
-                    "id": id, "locale": locale,
-                    "description_en": state.inspector_description_en, "description_fr": state.inspector_description_fr,
-                    "detail_en": state.inspector_detail_en, "detail_fr": state.inspector_detail_fr,
-                    "tags": state.inspector_tags, "modality": state.inspector_modality, "modality_override": state.inspector_override,
-                }),
-            );
+            let old_desc = |loc: &str| ann.get("description").and_then(|m| m.get(loc)).and_then(Value::as_str).unwrap_or_default().to_string();
+            let old_detail = |loc: &str| ann.get("detail").and_then(|m| m.get(loc)).and_then(Value::as_str).unwrap_or_default().to_string();
+            let mut params = json!({"id": id, "locale": locale, "tags": state.inspector_tags,
+                "modality": state.inspector_modality, "modality_override": state.inspector_override});
+            for (loc, text) in [("en", &state.inspector_description_en), ("fr", &state.inspector_description_fr)] {
+                if *text != old_desc(loc) {
+                    params[format!("description_{loc}")] = json!(text);
+                }
+            }
+            for (loc, text) in [("en", &state.inspector_detail_en), ("fr", &state.inspector_detail_fr)] {
+                if *text != old_detail(loc) {
+                    params[format!("detail_{loc}")] = json!(text);
+                }
+            }
+            run_annotation_command(app, state, "review.updateAnnotation", params);
         }
 
         ui.label(tl!("Tags (closed list, at most three)"));
@@ -566,6 +578,10 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
             state.selected_annotation = None;
         }
     });
+    if reveal {
+        header.header_response.scroll_to_me(Some(egui::Align::Center));
+        state.inspector_focus = false;
+    }
 }
 
 fn lane_label(slug: &str) -> String {

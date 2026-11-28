@@ -433,3 +433,34 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
   code, not with a physical keyboard. `xtask ci` / `assets` / `wasm` not run. Real cut untouched;
   `fixtures/` uncommitted.
 - Next slices: waveform from `peaks.json`, then shots lane.
+
+## 19. WC8: reachable inspector and waveform (2026-11-28)
+
+- **W18:** the Review panel body is one vertical scroll area (horizontal shrink on), rows and text
+  fields are clipped to the panel width, and selecting an annotation calls `scroll_to_me` on the
+  inspector header plus `request_focus` on the cut-locale description. Suggestions, annotations and
+  inspector are reachable at the default and a small dock size. `auto_shrink([false,false])` had made
+  the content 399 px wide inside a 254 px panel — that is why the WC7 inspector was unreachable.
+- **W19:** Draft / Validate / Dispute set those states directly, matching Warnwatch's Studio.
+  `needs_review` and `needs_changes` are **not reachable yet** from this app; the command accepts
+  them, but no button sets them. They remain readable from Warnwatch files.
+- Waveform: drawn under the lanes from `afif-library::Peaks`, one min/max column per pixel, visible
+  range only, sharing Timeline zoom/scroll/playhead. Values at or above 1.0 are clamped to full
+  height (real peaks exceed 1.0). Missing `peaks.json` draws nothing and the Review panel says why.
+- **Verified live** (scratch only): state buttons clicked through `ui.click` wrote validated →
+  disputed → draft to `annotations.json`; the FR description was focused, edited and saved to
+  "Description éditée pour WC8."; the topic menu changed the topic; Delete removed the annotation
+  and `review.undo` restored it. Screenshots and `ui.elements` were read; controls were scrolled
+  into the panel rect before clicking. `timeline.review.waveform` appeared when peaks were present.
+- **Verified by test**: fmt, clippy `-D warnings`, `xtask layers`, engine review tests and the two
+  headless pointer tests. No timing assertion in any test.
+- **Lane cost**: 999 spans still cost more because `hit_rect` did two frame conversions per span
+  before culling; it now culls after the first. Re-measured `perf.stats.ui.reviewLaneMs`: real hits
+  + waveform **0.2855 ms**, synthetic 999 spans + waveform **0.7594 ms** (was 0.2535 / 1.4281).
+  The remaining growth is the O(n) typed-span iteration; it is not worth more restructuring here.
+- **Peaks data**: the real S01E04 cut has **no** `review/preview/peaks.json`, so no waveform is drawn
+  from it and the panel says why. The Warnwatch fixture `peaks-100-160.json` has 600 values over
+  60 s (10/s, max 1.1847); it was copied into the scratch cut for the live check — a completely
+  different duration from the ~3013 s cut, so it is not a substitute for real peaks.
+- `cargo xtask ci` has not been run or reported by the owner; not claimed.
+- Next slice: shots lane.
