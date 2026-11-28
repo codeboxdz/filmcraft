@@ -172,6 +172,18 @@ used only when review files are read or written.
   do everything it does (rule 14).
 - W4: suggestion data is the real cut's (3 audio hit groups, 6 visual hit groups in S01E04), read through
   `afif-library` with restricted text masked. No dummy data.
+- W9 (WC5): the 9 topics missing from D14's "34" are the human-only rows of `afif-taxonomy`
+  (`v1 = false`, spec §12 launch scope): `themes.eating_disorders`, `themes.mental_health`,
+  `themes.addiction`, `themes.reproductive_health`, `themes.war_terror`, `themes.discrimination`,
+  `sensory.loud_noise`, `sensory.motion`, `sensory.gross_out`. This is **not** a lane bug: the lane
+  renderer adds every row of `topics()` (43), not just `v1` (34). A test now pins the 43/34/9 split
+  and asserts those nine slugs still have lanes.
+- W10 (WC5): the hits lane is coloured by **tier** (1 `render_green`, 2 `render_yellow`,
+  3 `danger`, 4 `playhead`, all theme tokens). `segment` / `timing_untrusted` spans are outlined and
+  hatched instead of solid, so they cannot be mistaken for mute-safe word/cue spans. A hit with a
+  `hit:` evidence ref gets a small `accent` bar. Restricted groups carry no label. The load check
+  repeats real hit spans in memory only through `ui.menu.invoke review.loadTestHits`, and the lane
+  header says "Hits · SYNTHETIC LOAD TEST"; it never writes to disk.
 - W8 (WC4): annotation lanes are **(a) overlay lanes inside FilmCraft's Timeline panel**, in a band
   reserved above the video tracks. They reuse the Timeline's `Layout` (same playhead, pps and
   scroll), `app.tokens`, `app.auto` and the existing `review.annotations` query — no rewrite of the
@@ -305,10 +317,37 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
   and a true-width hit rect); no physical wheel/keyboard, only control-channel input.
 - Empty topics: default shows only lanes with annotations. "All topic lanes" in the Review panel
   shows every taxonomy lane; the band is capped at 8 visible lanes and scrolls with the wheel over
-  the band, so all 34 are reachable in taxonomy order.
+  the band, so all 43 are reachable in taxonomy order (W9).
 - Colour choice: **state**, not tier — `draft` = `hot_text`, `needs_review` / `needs_changes` =
   `render_yellow`, `validated` = `render_green`, `disputed` = `danger`. All are theme tokens.
 - Next slices, in the order I would do them: (1) hits lane (same read-only span machinery, from the
   masked hit groups); (2) shots lane (scene boundaries from the real cut's frames); (3) drag handles
   on annotation spans, writing spans through a registered command with validation; (4) waveform
   under the lanes (peaks are already cached by the Timeline, but this needs a new lane kind).
+
+## 16. WC5: hits lane and the 34-vs-43 check (2026-11-28)
+
+- **W9 answer**: the nine topics are `themes.eating_disorders`, `themes.mental_health`,
+  `themes.addiction`, `themes.reproductive_health`, `themes.war_terror`, `themes.discrimination`,
+  `sensory.loud_noise`, `sensory.motion`, `sensory.gross_out`. They are `v1 = false` — human-only in
+  the spec §12 launch scope that D14 calls "34". Not filtered by the lane renderer: `lanes()` adds
+  all 43 rows of `topics()`. A new test pins 43/34/9 and asserts each human-only slug has a lane.
+- **Verified live**: on the scratch cut, `timeline.hits.lane` and `timeline.hits.span.*` ids were
+  listed. Clicking `hit_288dc9c1` set `selected_hit` and the playhead to frame 19784, matching
+  `ms_to_frame(825170)`; the Review panel's Hits tab highlighted the corresponding row
+  (`review-selected.png`). The annotated hit shows an `accent` bar next to its tier colour; the
+  unreviewed one does not (`hits-lane-crop.png`). Coordinates use `frame_for_ms` +
+  `FrameRate::tick_of`, the WC1 rule.
+- **Performance (measured, not asserted in a test)**: real hits visible, `perf.stats.ui` reported
+  fps 60.009 and frameMs 16.6641 ms. A clearly labelled **synthetic load test** repeated the real
+  hit spans 111× = 999 spans in memory (never on disk); only 51 span elements were drawn — the
+  virtualised visible set — and `ui` reported fps 60.196, frameMs 16.6124 ms. Playback shown/dropped
+  counters did not move. The load was cleared with `copies: 0`.
+- **Verified by test**: `cargo fmt --check`; clippy `-D warnings` for `filmcraft-ui-egui`; the two
+  `timeline_review` tests (real-fixture lane order and 43/34/9). `cargo xtask layers` was not re-run
+  after WC5 (no dependency changes).
+- **Written, not run**: `cargo xtask ci` / `assets` / `wasm`; no physical input, only synthetic
+  control-channel events; no timing assertion in any test.
+- Next slices, in this order: (1) drag handles on annotation spans through a registered command,
+  with snapping to the frame grid, the playhead and neighbouring spans; (2) waveform from
+  `peaks.json`; (3) shots lane.

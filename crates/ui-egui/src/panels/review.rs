@@ -45,6 +45,11 @@ pub struct State {
     pub annotations: Vec<Value>,
     #[serde(default)]
     pub selected_annotation: Option<String>,
+    #[serde(default)]
+    pub selected_hit: Option<String>,
+    /// Synthetic hit copies for the load check only. Never written to disk or shown as data.
+    #[serde(skip)]
+    pub debug_hits: Vec<Value>,
     /// Show every taxonomy topic as a lane, not just the ones with annotations.
     #[serde(default)]
     pub show_all_lanes: bool,
@@ -186,6 +191,40 @@ fn make_annotation(app: &mut FilmcraftApp, state: &mut State, row: &Row) {
     }
 }
 
+/// Fill a **synthetic, in-memory-only** hit list by repeating the loaded cut's real hit spans at
+/// offsets. Used for the lane load check; it is never written to disk and is labelled in the UI.
+pub(crate) fn synthetic_hits(app: &mut FilmcraftApp, copies: i64) -> Value {
+    let Some(detail) = app.ui.review_panel.detail.clone() else {
+        return json!({"error": "open a cut first"});
+    };
+    let base: Vec<(i64, i64, Option<u8>, bool)> = [&detail.hits, &detail.visual_hits]
+        .iter()
+        .filter_map(|layer| layer.as_ref())
+        .flat_map(|layer| layer.groups.iter())
+        .filter_map(|g| Some((g.start_ms?, g.end_ms?, g.tier, g.restricted)))
+        .collect();
+    let copies = copies.clamp(0, 200);
+    let mut out = Vec::new();
+    for c in 0..copies {
+        for (i, (start, end, tier, restricted)) in base.iter().enumerate() {
+            let offset = c * 20_000;
+            out.push(json!({
+                "id": format!("syn_{c}_{i}"),
+                "start_ms": start + offset,
+                "end_ms": end + offset,
+                "tier": tier,
+                "timing": "word",
+                "timing_untrusted": false,
+                "restricted": restricted,
+                "annotated": false,
+                "row": 0,
+            }));
+        }
+    }
+    app.ui.review_panel.debug_hits = out.clone();
+    json!({"spans": out.len(), "synthetic": true})
+}
+
 /// The frame a cut's millisecond time belongs to, at the sequence rate.
 ///
 /// The pipeline writes a frame start rounded (or truncated) to whole milliseconds. FilmCraft's
@@ -193,7 +232,7 @@ fn make_annotation(app: &mut FilmcraftApp, state: &mut State, row: &Row) {
 /// whenever the millisecond value sits just before its frame's start. `afif_time::Fps::ms_to_frame`
 /// is the nearest-frame rule the review files were written for; seeking by frame number then uses
 /// the exact frame boundary.
-fn frame_for_ms(rate: FrameRate, ms: i64) -> Option<i64> {
+pub(crate) fn frame_for_ms(rate: FrameRate, ms: i64) -> Option<i64> {
     let fps = afif_time::Fps::new(u32::try_from(rate.num).ok()?, u32::try_from(rate.den).ok()?)?;
     Some(fps.ms_to_frame(ms))
 }
@@ -358,7 +397,7 @@ fn list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Ro
         for index in range {
             let Some(row) = rows.get(index) else { continue };
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-            let selected = state.selected == Some(index);
+            let selected = state.selected == Some(index) || row.hit_ref.as_deref().is_some_and(|r| Some(r) == state.selected_hit.as_deref());
             if selected || response.hovered() {
                 ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
             }
@@ -370,6 +409,7 @@ fn list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Ro
             if response.clicked() {
                 state.selected = Some(index);
                 state.selected_annotation = None;
+                state.selected_hit = row.hit_ref.clone();
                 if let Some(ms) = row.start_ms {
                     seek_ms(app, ms);
                 }
