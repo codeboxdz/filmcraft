@@ -33,6 +33,24 @@ pub(crate) fn annotations(_s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"annotations": list}))
 }
 
+/// Undo the newest annotation change, through the store's own history.
+pub(crate) fn undo(_s: &mut Session, p: &Value) -> Result<Value> {
+    let cut = cut_dir(p)?;
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.undo", e.to_string()))?;
+    let out = store.undo(now).map_err(|e| bad("review.undo", e.to_string()))?;
+    Ok(json!({"undone": out.undone, "undoRef": out.undo_ref}))
+}
+
+/// Redo the newest undone annotation change.
+pub(crate) fn redo(_s: &mut Session, p: &Value) -> Result<Value> {
+    let cut = cut_dir(p)?;
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.redo", e.to_string()))?;
+    let out = store.redo(now).map_err(|e| bad("review.redo", e.to_string()))?;
+    Ok(json!({"redone": out.redone_undo, "redoRef": out.redo_ref}))
+}
+
 /// Create one annotation from a review-list hit. One topic, the hit's span, and a `hit:` evidence
 /// ref that survives pipeline re-runs (the pipeline's carry-over id is never re-minted).
 pub(crate) fn make_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
@@ -73,6 +91,7 @@ pub(crate) fn make_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let patch = AnnotationPatch {
+        cut_locale: locale.to_string(),
         span_ms: Some([start_ms, end_ms]),
         slug: Some(topic.to_string()),
         tier: Some(tier),
@@ -102,9 +121,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use afif_model::annotations::AnnotationsFile;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{annotations, make_annotation};
+    use super::{annotations, make_annotation, redo, undo};
     use crate::Session;
 
     fn copy_dir(src: &Path, dst: &Path) {
@@ -167,6 +186,8 @@ mod tests {
         for text in ann["description"].as_object().unwrap().values().filter_map(|v| v.as_str()) {
             assert!(text.chars().count() <= 140, "{text}");
         }
+        assert_eq!(ann["description"]["fr"], json!("Jurons et langage grossier"));
+        assert!(ann["description"].get("en").is_none_or(Value::is_null), "the other locale stays pending");
 
         let after = snapshot(&cut);
         for (rel, bytes) in &after {
@@ -182,6 +203,37 @@ mod tests {
         let listed = annotations(&mut session, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
         assert_eq!(listed["annotations"].as_array().unwrap().len(), after_file.annotations.len());
 
+        let history_params = json!({"cutDir": cut.to_str().unwrap()});
+        undo(&mut session, &history_params).unwrap();
+        let undone: AnnotationsFile = serde_json::from_slice(&fs::read(cut.join("review/annotations.json")).unwrap()).unwrap();
+        assert_eq!(undone.annotations.len(), before_file.annotations.len(), "undo removes the new annotation");
+        redo(&mut session, &history_params).unwrap();
+        let redone: AnnotationsFile = serde_json::from_slice(&fs::read(cut.join("review/annotations.json")).unwrap()).unwrap();
+        assert_eq!(redone.annotations.len(), after_file.annotations.len(), "redo restores the new annotation");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_visual_hit_keeps_its_spec_topic_and_tier() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-review-visual-{nanos}"));
+        let cut = root.join("cut");
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &cut);
+        let params = json!({
+            "cutDir": cut.to_str().unwrap(),
+            "hitRef": "vhit_633e1a8201e1",
+            "startMs": 2_080_000,
+            "endMs": 2_081_000,
+            "topic": "substances.smoking_vaping",
+            "tier": 2,
+            "locale": "fr",
+        });
+        let mut session = Session::default();
+        let result = make_annotation(&mut session, &params).unwrap();
+        assert_eq!(result["annotation"]["topic"]["slug"], "substances.smoking_vaping");
+        assert_eq!(result["annotation"]["topic"]["tier"], 2);
+        assert_eq!(result["annotation"]["evidence"][0], "hit:vhit_633e1a8201e1");
         fs::remove_dir_all(&root).unwrap();
     }
 }

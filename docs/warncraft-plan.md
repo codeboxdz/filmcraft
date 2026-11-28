@@ -172,6 +172,8 @@ used only when review files are read or written.
   do everything it does (rule 14).
 - W4: suggestion data is the real cut's (3 audio hit groups, 6 visual hit groups in S01E04), read through
   `afif-library` with restricted text masked. No dummy data.
+- W7 (WC3): Ctrl+Z / Ctrl+Shift+Z follow the focused panel. With Review focused and no text field
+  being edited, they call `review.undo` / `review.redo`; elsewhere they keep the project's edit undo.
 - W6 (WC2): `review.makeAnnotation` / `review.annotations` are engine commands; short hit categories
   resolve to spec slugs in the engine, and the panel only shows what the store wrote (section 13).
 - W5 (WC1): a Review row seeks by **frame number** at the sequence rate, with the frame chosen by
@@ -245,8 +247,34 @@ The store is `afif-review` (L2), moved in with `afif-model` (L1) and `afif-taxon
   outside `review/` changed and the old annotations are untouched.
 - **Written, not run**: `cargo xtask ci` / `assets` / `wasm`; undo/redo, validator and
   `classification.json` (next step); smoothness. No AccessKit tree tool in the control protocol.
-- Open: `afif-review` prefills **both** EN and FR descriptions, while Warnwatch's F5 rule fills only
-  the cut's locale. The file shape is compatible and both fit 140 chars, but the Translate queue
-  would see no pending locale; fix before the validator step. Visual rows have no tier, so "Make
-  annotation" is disabled there until a tier rule is chosen. Ctrl+Z focus is deferred to the next
-  step, as agreed.
+- WC2 open points were taken in WC3 (section 14): F5 locale and visual tier. Ctrl+Z focus (W7) was
+  decided with the operator.
+
+## 14. WC3: annotation undo/redo and the two WC2 fixes (2026-11-28)
+
+Fixes first:
+- F5 description: `AnnotationPatch.cut_locale` now decides which locale gets the topic-label
+  template; the other stays pending (null/absent). Warnwatch's `src/shared/description.ts`
+  (`applyTopic` and `descriptionsForTopic` with a single `cutLocale`) is the reference. New test
+  compares a freshly created annotation's description with a real annotation in the Warnwatch
+  fixture. `apply_patch` follows the same rule when the topic changes.
+- Visual hits: checked the real `audio/derived/visual_hits.json` — all 6 groups carry `tier`
+  (2, 3, 3, 3, 3, 4) and a full spec slug category (`substances.smoking_vaping`, `violence.fighting`,
+  `violence.armed_combat`). The panel now shows the tier and enables "Make annotation"; no tooltip
+  is needed because nothing is missing.
+
+Undo/redo: `review.undo` / `review.redo` engine commands over `afif-review`'s history; Undo/Redo
+buttons in the panel; keyboard routing by W7. No validator or `classification.json` in this step.
+
+- **Verified live**: on the scratch copy under `plan/click-check/cut/`, create → 7 to 8 annotations,
+  Undo button → 7, Redo button → 8, Ctrl+Z → 7, Ctrl+Shift+Z → 8, with Review focused. A visual row
+  (`vhit_d50d2246fc36`) made a `violence.fighting` tier 3 annotation with only an FR description;
+  the screenshot and `ui.elements` were read (`visual.png`, `undo.png`).
+- **Verified by test**: `cargo fmt --check`; clippy `-D warnings` for `afif-review`,
+  `filmcraft-engine`, `filmcraft-ui-egui`; `cargo xtask layers`; tests for `afif-review` and
+  `filmcraft-engine`, including the new locale, visual-topic and undo/redo command tests.
+- **Written, not run**: `cargo xtask ci` / `assets` / `wasm`; validator and export (next); smoothness.
+- Note: the real cut's `review/annotations.json` was observed with two extra annotations created at
+  13:03 local time from the WC2 parameters. They were left untouched; all WC3 writes went to the
+  scratch copy. Keyboard routing was checked through the control channel only in `--control-input-only`
+  mode, i.e. synthetic keys, not a physical keyboard.

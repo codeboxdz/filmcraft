@@ -244,6 +244,16 @@ fn export_preview_command<'a>(app: &FilmcraftApp, id: &'a str, params: &Value) -
     }
 }
 
+/// W7: Ctrl+Z / Ctrl+Shift+Z in the Review panel step the annotation history. A focused text field
+/// keeps its own text undo. Kept separate so `invoke_command` stays within the complexity limit.
+fn review_history(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str) -> Option<Result<Value, String>> {
+    if app.ui.focused == PanelKind::Review && matches!(id, "edit.undo" | "edit.redo") && !ctx.text_edit_focused() && app.ui.review_panel.detail.is_some() {
+        let params = json!({"cutDir": app.ui.review_panel.cut_path.trim()});
+        return Some(invoke_command(app, ctx, if id == "edit.undo" { "review.undo" } else { "review.redo" }, params));
+    }
+    None
+}
+
 /// Execute a UI or engine command by id.
 pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut params: Value) -> Result<Value, String> {
     app.ui.script.sync_project(&app.session.project_instance);
@@ -406,6 +416,11 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
     }
     if app.ui.focused == PanelKind::Script && id == "edit.undo" && crate::panels::script::has_text_paste_undo(app) {
         return crate::panels::script::undo_text_paste(app, ctx);
+    }
+    // W7: Ctrl+Z follows the focused panel. In Review it steps the annotation history, not the
+    // project's edit history. A focused text field keeps its own text undo.
+    if let Some(result) = review_history(app, ctx, id) {
+        return result;
     }
     if app.ui.focused == PanelKind::Script && params.as_object().is_none_or(|map| map.is_empty()) && matches!(id, "edit.copy" | "edit.paste") {
         if ctx.text_edit_focused() {

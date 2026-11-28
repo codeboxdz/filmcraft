@@ -248,19 +248,39 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     annotation_list(app, ui, state);
 }
 
-/// The smallest way to create an annotation: select a hit row, then press this button.
+/// The smallest way to create and step back through annotations: buttons above the list.
 fn make_button(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Row]) {
-    let can = state
-        .selected
-        .is_some_and(|i| rows.get(i).is_some_and(|r| r.hit_ref.is_some() && r.start_ms.zip(r.end_ms).is_some() && r.topic.is_some() && r.tier.is_some()));
-    let label = tl!("Make annotation");
-    let r = ui.add_enabled(can, egui::Button::new(label));
-    app.auto.add_response("review.makeAnnotation", &r, label);
-    if r.clicked()
-        && let Some(row) = state.selected.and_then(|i| rows.get(i))
-    {
-        make_annotation(app, state, row);
-    }
+    ui.horizontal(|ui| {
+        let can = state
+            .selected
+            .is_some_and(|i| rows.get(i).is_some_and(|r| r.hit_ref.is_some() && r.start_ms.zip(r.end_ms).is_some() && r.topic.is_some() && r.tier.is_some()));
+        let label = tl!("Make annotation");
+        let r = ui.add_enabled(can, egui::Button::new(label));
+        app.auto.add_response("review.makeAnnotation", &r, label);
+        if r.clicked()
+            && let Some(row) = state.selected.and_then(|i| rows.get(i))
+        {
+            make_annotation(app, state, row);
+        }
+
+        let open = state.detail.is_some();
+        for (id, text, message) in [
+            ("review.undo", tl!("Undo annotation"), tl!("Last annotation change undone.")),
+            ("review.redo", tl!("Redo annotation"), tl!("Last annotation change redone.")),
+        ] {
+            let r = ui.add_enabled(open, egui::Button::new(text));
+            app.auto.add_response(id, &r, text);
+            if r.clicked() {
+                match app.session.execute(id, json!({"cutDir": state.cut_path.trim()})) {
+                    Ok(_) => {
+                        state.message = message.to_string();
+                        refresh_annotations(app, state);
+                    }
+                    Err(e) => state.message = e.to_string(),
+                }
+            }
+        }
+    });
 }
 
 /// The annotations already in the cut's Warnwatch file, drawn under the suggestion list.
@@ -398,6 +418,7 @@ fn hit_row(g: &HitGroup) -> Row {
 
 fn visual_row(g: &HitGroup) -> Row {
     let category = g.category.as_deref().map_or_else(|| "Visual hit".to_string(), nice);
+    let tier = g.tier.map_or_else(String::new, |t| format!(" · tier {t}"));
     let score = g.score.map_or_else(String::new, |s| format!(" · {s:.2}"));
     let label = g.label.as_deref().unwrap_or_default();
     Row {
@@ -405,10 +426,10 @@ fn visual_row(g: &HitGroup) -> Row {
         end_ms: g.end_ms,
         hit_ref: g.id.clone(),
         topic: g.category.clone(),
-        tier: None,
+        tier: g.tier,
         count: None,
         color: Color32::from_rgb(110, 140, 200),
-        title: format!("{category}{score}"),
+        title: format!("{category}{tier}{score}"),
         detail: format!("{}  {label}", span_text(g.start_ms, g.end_ms)),
     }
 }

@@ -17,6 +17,10 @@ use crate::{PatchError, Result};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AnnotationPatch {
+    /// The cut's locale. Warnwatch's F5 fills the description template in this locale only; the
+    /// other locale stays pending translation. Defaults to `en` when absent.
+    #[serde(default)]
+    pub cut_locale: String,
     pub span_ms: Option<[i64; 2]>,
     pub slug: Option<String>,
     pub tier: Option<u8>,
@@ -115,8 +119,8 @@ pub fn build_annotation(patch: &AnnotationPatch, id: String, cut: String, now_ms
     if let Some(fr) = &patch.description_fr {
         set_locale_text(&mut description, "fr", fr);
     }
-    template::fill_new(&mut description, &slug, "en");
-    template::fill_new(&mut description, &slug, "fr");
+    let cut_locale = if patch.cut_locale.trim().is_empty() { "en" } else { patch.cut_locale.trim() };
+    template::fill_new(&mut description, &slug, cut_locale);
 
     let mut detail = LocaleText::new();
     if let Some(en) = &patch.detail_en {
@@ -163,8 +167,8 @@ pub fn apply_patch(before: &Annotation, patch: &AnnotationPatch, now_ms: i64) ->
     if let Some(slug) = &patch.slug
         && slug != &old_slug
     {
-        template::apply_topic(&mut a.description, Some(&old_slug), slug, "en");
-        template::apply_topic(&mut a.description, Some(&old_slug), slug, "fr");
+        let cut_locale = if patch.cut_locale.trim().is_empty() { "en" } else { patch.cut_locale.trim() };
+        template::apply_topic(&mut a.description, Some(&old_slug), slug, cut_locale);
         a.topic.slug = slug.clone();
         if !a.modality_override {
             a.modality = modality_prefill(slug).to_string();
@@ -286,8 +290,9 @@ mod tests {
         assert_eq!(a.created_by, "owner");
         assert_eq!(a.modality, "audio");
         assert!(!a.modality_override);
+        // F5: only the cut locale is prefilled; the other stays pending translation.
         assert_eq!(a.description.get("en").and_then(|v| v.as_deref()), Some("Swearing and strong language"));
-        assert_eq!(a.description.get("fr").and_then(|v| v.as_deref()), Some("Jurons et langage grossier"));
+        assert!(a.description.get("fr").and_then(|v| v.as_deref()).is_none_or(str::is_empty));
         assert_eq!(f.annotations.len(), 1);
     }
 
