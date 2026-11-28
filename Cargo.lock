@@ -152,6 +152,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "afif-library"
+version = "0.20.1"
+dependencies = [
+ "afif-time",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "afif-time"
+version = "0.20.1"
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3372,6 +3386,8 @@ dependencies = [
 name = "filmcraft-ui-egui"
 version = "0.20.1"
 dependencies = [
+ "afif-library",
+ "afif-time",
  "cpu-time",
  "craft-behavior",
  "craft-host",

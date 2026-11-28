@@ -1,0 +1,374 @@
+//! Review panel: the machine layer of one cut (events, hit groups, visual hits) as a clickable list.
+//! Clicking a row seeks the Program monitor to that moment.
+//!
+//! The data comes from `afif-library`, which owns the manifest gate and the masking of restricted
+//! text; this panel only draws what that crate hands out. Loading runs on a worker thread and lands
+//! in a shared slot that the panel polls each frame, so a slow disk never blocks the UI thread.
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use afif_library::{CutDetail, DerivedState, Event, HitGroup, load_cut_detail};
+use egui::{Align2, Color32, Rect, Sense, vec2};
+use filmcraft_time::FrameRate;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::FilmcraftApp;
+
+const ROW_HEIGHT: f32 = 42.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tab {
+    #[default]
+    Events,
+    Hits,
+    Visual,
+}
+
+type Slot = Arc<Mutex<Option<Result<Arc<CutDetail>, String>>>>;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    /// The cut folder the user typed; kept between sessions.
+    pub cut_path: String,
+    pub tab: Tab,
+    #[serde(skip)]
+    pub detail: Option<Arc<CutDetail>>,
+    #[serde(skip)]
+    pub loading: bool,
+    #[serde(skip)]
+    pub slot: Slot,
+    #[serde(skip)]
+    pub selected: Option<usize>,
+    #[serde(skip)]
+    pub message: String,
+}
+
+/// One line of the list, whatever layer it came from.
+struct Row {
+    start_ms: Option<i64>,
+    color: Color32,
+    title: String,
+    detail: String,
+}
+
+pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    let mut state = std::mem::take(&mut app.ui.review_panel);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(6.0)));
+    let ui = &mut child;
+    poll(app, &mut state, ui.ctx());
+    header(app, ui, &mut state);
+    body(app, ui, &mut state);
+    app.ui.review_panel = state;
+}
+
+/// Takes a finished load out of the slot. While one is running, asks for another frame.
+fn poll(app: &mut FilmcraftApp, state: &mut State, ctx: &egui::Context) {
+    if !state.loading {
+        return;
+    }
+    let done = state.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    match done {
+        Some(Ok(detail)) => {
+            state.loading = false;
+            state.message.clear();
+            state.detail = Some(Arc::clone(&detail));
+            state.selected = None;
+            open_video(app, state, &detail);
+        }
+        Some(Err(e)) => {
+            state.loading = false;
+            state.message = e;
+        }
+        None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+    }
+}
+
+fn start_load(state: &mut State) {
+    let path = PathBuf::from(state.cut_path.trim());
+    if state.cut_path.trim().is_empty() {
+        state.message = "Paste the cut folder first.".to_string();
+        return;
+    }
+    if !path.is_dir() {
+        state.message = format!("{} is not a folder.", path.display());
+        return;
+    }
+    state.loading = true;
+    state.message.clear();
+    let slot = Arc::clone(&state.slot);
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_cut_detail(&path)))
+            .map(Arc::new)
+            .map_err(|_| "Reading the cut failed unexpectedly.".to_string());
+        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
+    });
+}
+
+/// Imports the cut's preview video and opens it as a sequence, so the Program monitor shows it.
+fn open_video(app: &mut FilmcraftApp, state: &mut State, detail: &CutDetail) {
+    let Some(proxy) = detail.preview.proxy.as_ref() else {
+        state.message = "This cut has no preview video (review/preview/proxy.mp4): the list works, but a click cannot seek.".to_string();
+        return;
+    };
+    let imported = match app.session.execute("file.import", json!({"paths": [proxy.display_string()]})) {
+        Ok(v) => v,
+        Err(e) => {
+            state.message = format!("The preview video did not import: {e}");
+            return;
+        }
+    };
+    let Some(item) = imported["items"].as_array().and_then(|a| a.first()).and_then(serde_json::Value::as_u64) else {
+        state.message = format!("The preview video did not import: {}", imported["errors"]);
+        return;
+    };
+    if let Err(e) = app.session.execute("file.newSequence", json!({"name": detail.summary.id, "fromItem": item})) {
+        state.message = format!("The sequence could not be created: {e}");
+    }
+}
+
+/// The frame a cut's millisecond time belongs to, at the sequence rate.
+///
+/// The pipeline writes a frame start rounded (or truncated) to whole milliseconds. FilmCraft's
+/// `set_playhead` floors a tick to the frame boundary, so seeking by ticks lands one frame early
+/// whenever the millisecond value sits just before its frame's start. `afif_time::Fps::ms_to_frame`
+/// is the nearest-frame rule the review files were written for; seeking by frame number then uses
+/// the exact frame boundary.
+fn frame_for_ms(rate: FrameRate, ms: i64) -> Option<i64> {
+    let fps = afif_time::Fps::new(u32::try_from(rate.num).ok()?, u32::try_from(rate.den).ok()?)?;
+    Some(fps.ms_to_frame(ms))
+}
+
+/// Moves the Program monitor's playhead. Playback stops first: left running, the playback clock
+/// would carry the playhead on from its old anchor and overwrite the seek.
+fn seek(app: &mut FilmcraftApp, ms: i64) {
+    if app.playback.playing {
+        app.stop();
+    }
+    let Some(frame) = frame_for_ms(app.session.sequence_rate(), ms) else {
+        app.ui.status = tl!("The sequence has no valid frame rate to seek by.").to_string();
+        return;
+    };
+    if let Err(e) = app.session.execute("playhead.set", json!({"frame": frame})) {
+        app.ui.status = e.to_string();
+    }
+}
+
+fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 70.0).max(80.0);
+        let field = ui.add(egui::TextEdit::singleline(&mut state.cut_path).hint_text("Cut folder").desired_width(width));
+        app.auto.add_response("review.cutPath", &field, "Cut folder");
+        let open = ui.add_enabled(!state.loading, egui::Button::new("Open"));
+        app.auto.add_response("review.open", &open, "Open the cut");
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if open.clicked() || enter {
+            start_load(state);
+        }
+    });
+    if state.loading {
+        ui.label("Reading the cut…");
+    }
+    if !state.message.is_empty() {
+        ui.colored_label(Color32::from_rgb(220, 150, 80), &state.message);
+    }
+}
+
+fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    let Some(detail) = state.detail.clone() else {
+        if !state.loading {
+            ui.label("No cut open. Paste a cut folder above and press Open.");
+        }
+        return;
+    };
+    ui.label(summary_line(&detail));
+    if !detail.problems.is_empty() {
+        ui.collapsing(format!("{} problems", detail.problems.len()), |ui| {
+            for p in &detail.problems {
+                ui.label(p);
+            }
+        });
+    }
+    tab_bar(app, ui, state, &detail);
+    let rows = rows(&detail, state.tab);
+    list(app, ui, state, &rows);
+}
+
+fn tab_bar(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, detail: &CutDetail) {
+    ui.horizontal(|ui| {
+        for (tab, label) in [(Tab::Events, "Events"), (Tab::Hits, "Hits"), (Tab::Visual, "Visual")] {
+            let r = ui.selectable_label(state.tab == tab, format!("{label} ({})", count(detail, tab)));
+            app.auto.add_response(&format!("review.tab.{label}"), &r, label);
+            if r.clicked() {
+                state.tab = tab;
+                state.selected = None;
+            }
+        }
+        let r = ui.add_enabled(detail.preview.proxy.is_some(), egui::Button::new("Load video"));
+        app.auto.add_response("review.loadVideo", &r, "Load the preview video into a sequence");
+        if r.clicked() {
+            open_video(app, state, detail);
+        }
+    });
+}
+
+fn list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Row]) {
+    if rows.is_empty() {
+        ui.label("Nothing in this layer.");
+        return;
+    }
+    let t = app.tokens;
+    let tab = state.tab;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+        for index in range {
+            let Some(row) = rows.get(index) else { continue };
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+            let selected = state.selected == Some(index);
+            if selected || response.hovered() {
+                ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
+            }
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.rect_filled(Rect::from_min_size(rect.min + vec2(4.0, 6.0), vec2(4.0, 30.0)), 2.0, row.color);
+            painter.text(rect.min + vec2(16.0, 12.0), Align2::LEFT_CENTER, &row.title, crate::theme::Tokens::ui(12.0), t.text);
+            painter.text(rect.min + vec2(16.0, 29.0), Align2::LEFT_CENTER, &row.detail, crate::theme::Tokens::mono(11.0), t.hot_text);
+            app.auto.add_response(&format!("review.row.{tab:?}.{index}"), &response, &row.title);
+            if response.clicked() {
+                state.selected = Some(index);
+                if let Some(ms) = row.start_ms {
+                    seek(app, ms);
+                }
+            }
+        }
+    });
+}
+
+fn summary_line(d: &CutDetail) -> String {
+    let lang = d.summary.language.as_deref().unwrap_or("?");
+    let derived = match &d.summary.derived {
+        DerivedState::Verified => "verified",
+        DerivedState::Absent => "no derived files",
+        DerivedState::Incomplete(_) => "NOT verified",
+    };
+    format!("{} · {lang} · derived {derived} · {} hit groups · {} events", d.summary.id, d.summary.hits_count, d.summary.events_count)
+}
+
+fn count(d: &CutDetail, tab: Tab) -> usize {
+    match tab {
+        Tab::Events => d.events.as_ref().map_or(0, |l| l.events.len()),
+        Tab::Hits => d.hits.as_ref().map_or(0, |l| l.groups.len()),
+        Tab::Visual => d.visual_hits.as_ref().map_or(0, |l| l.groups.len()),
+    }
+}
+
+fn rows(d: &CutDetail, tab: Tab) -> Vec<Row> {
+    let mut rows: Vec<Row> = match tab {
+        Tab::Events => d.events.iter().flat_map(|l| l.events.iter()).map(event_row).collect(),
+        Tab::Hits => d.hits.iter().flat_map(|l| l.groups.iter()).map(hit_row).collect(),
+        Tab::Visual => d.visual_hits.iter().flat_map(|l| l.groups.iter()).map(visual_row).collect(),
+    };
+    rows.sort_by_key(|r| r.start_ms.unwrap_or(i64::MAX));
+    rows
+}
+
+fn event_row(e: &Event) -> Row {
+    let topic = e.topic.as_deref().map_or_else(|| "Event".to_string(), nice);
+    let severity = e.severity.map_or_else(String::new, |s| format!(" · severity {s}"));
+    Row {
+        start_ms: e.start_ms,
+        color: tier_color(e.severity),
+        title: format!("{topic}{severity}"),
+        detail: format!("{}  {}", span_text(e.start_ms, e.end_ms), e.description.as_deref().unwrap_or_default()),
+    }
+}
+
+fn hit_row(g: &HitGroup) -> Row {
+    let category = g.category.as_deref().map_or_else(|| "Hit".to_string(), nice);
+    let tier = g.tier.map_or_else(String::new, |t| format!(" · tier {t}"));
+    let status = g.status.as_deref().map_or_else(String::new, |s| format!(" · {s}"));
+    // The transcript line of the first ASR run. A restricted group carries the mask here, never its text.
+    let text = g.text.values().next().map_or("", String::as_str);
+    Row {
+        start_ms: g.start_ms,
+        color: tier_color(g.tier),
+        title: format!("{category}{tier}{status}"),
+        detail: format!("{}  {text}", span_text(g.start_ms, g.end_ms)),
+    }
+}
+
+fn visual_row(g: &HitGroup) -> Row {
+    let category = g.category.as_deref().map_or_else(|| "Visual hit".to_string(), nice);
+    let score = g.score.map_or_else(String::new, |s| format!(" · {s:.2}"));
+    let label = g.label.as_deref().unwrap_or_default();
+    Row {
+        start_ms: g.start_ms,
+        color: Color32::from_rgb(110, 140, 200),
+        title: format!("{category}{score}"),
+        detail: format!("{}  {label}", span_text(g.start_ms, g.end_ms)),
+    }
+}
+
+fn span_text(start: Option<i64>, end: Option<i64>) -> String {
+    match (start, end) {
+        (Some(s), Some(e)) => format!("{}–{}", afif_time::format_timecode_ms(s), afif_time::format_timecode_ms(e)),
+        (Some(s), None) => afif_time::format_timecode_ms(s),
+        _ => "no time".to_string(),
+    }
+}
+
+fn tier_color(tier: Option<u8>) -> Color32 {
+    match tier {
+        Some(1) => Color32::from_rgb(120, 170, 120),
+        Some(2) => Color32::from_rgb(200, 180, 80),
+        Some(3) => Color32::from_rgb(220, 130, 60),
+        Some(4) => Color32::from_rgb(210, 70, 70),
+        _ => Color32::from_rgb(130, 130, 130),
+    }
+}
+
+/// `language.slurs_hate` → `Slurs hate`.
+fn nice(id: &str) -> String {
+    let last = id.rsplit('.').next().unwrap_or(id).replace('_', " ");
+    let mut chars = last.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{frame_for_ms, nice, span_text, tier_color};
+    use egui::Color32;
+    use filmcraft_time::{FrameRate, Tick};
+
+    #[test]
+    fn topic_ids_become_readable_labels() {
+        assert_eq!(nice("language.slurs_hate"), "Slurs hate");
+        assert_eq!(nice("profanity"), "Profanity");
+        assert_eq!(nice(""), "");
+    }
+
+    #[test]
+    fn a_span_shows_both_ends_or_the_start_alone() {
+        assert_eq!(span_text(Some(664_320), Some(664_560)), "0:11:04.320–0:11:04.560");
+        assert_eq!(span_text(Some(1_000), None), "0:00:01.000");
+        assert_eq!(span_text(None, Some(5)), "no time");
+    }
+
+    #[test]
+    fn severity_has_a_colour_and_an_unknown_one_is_grey() {
+        assert_ne!(tier_color(Some(1)), tier_color(Some(4)));
+        assert_eq!(tier_color(None), Color32::from_rgb(130, 130, 130));
+    }
+
+    #[test]
+    fn a_rounded_millisecond_start_lands_on_its_own_frame() {
+        let rate = FrameRate::FPS_23_976;
+        let fps = afif_time::Fps::new(24_000, 1_001).expect("24000/1001");
+        // Real starts from the S01E04 cut whose millisecond value sits just before the frame boundary.
+        for (ms, frame) in [(842_290_i64, 20_195_i64), (2_211_000, 53_011)] {
+            assert_eq!(frame_for_ms(rate, ms), Some(frame));
+            assert!((fps.frame_to_ms(frame) - ms).abs() <= fps.frame_duration_ms() / 2);
+            // The tick seek this replaces floored to the frame before.
+            assert_eq!(rate.frame_at(Tick(ms * 254_016_000)), frame - 1);
+        }
+    }
+}

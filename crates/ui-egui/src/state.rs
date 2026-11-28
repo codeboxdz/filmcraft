@@ -443,6 +443,8 @@ pub struct KeyframeRef {
 pub struct UiState {
     #[serde(default)]
     pub markers_panel: crate::panels::markers_panel::State,
+    #[serde(default)]
+    pub review_panel: crate::panels::review::State,
     #[serde(skip)]
     pub palette_manager: Option<crate::panels::palette_manager::Draft>,
     #[serde(skip)]
@@ -1015,6 +1017,7 @@ impl Default for UiState {
         Self {
             marker_properties: None,
             markers_panel: Default::default(),
+            review_panel: Default::default(),
             palette_manager: None,
             custom_label_color: None,
             language: crate::i18n::Language::default(),

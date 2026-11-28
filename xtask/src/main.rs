@@ -33,6 +33,7 @@ use serde_json::Value;
 const LAYERS: &[(&str, u8)] = &[
     ("testkit", 0),
     ("time", 0),
+    ("afif-time", 0),
     ("geom", 0),
     ("color", 0),
     ("bitstream", 0),
@@ -52,6 +53,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("audio-dsp", 1),
     ("text", 1),
     ("edit", 2),
+    ("afif-library", 2),
     ("codecs", 2),
     ("keyframe", 2),
     ("effects", 2),

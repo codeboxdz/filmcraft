@@ -1,0 +1,10 @@
+[package]
+name = "afif-time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "L0: frames, milliseconds, timecode, frame snapping (integer, exact). Copied from the Afif repo."
+
+[lints]
+workspace = true

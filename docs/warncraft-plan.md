@@ -1,0 +1,223 @@
+# Warncraft plan (Step 1: research only)
+
+Warncraft is a local clone of FilmCraft (no upstream remote) that becomes the content-warning review app.
+FilmCraft's own model and rules win everywhere (AGENTS.md, `docs/architecture.md`). This file says
+where our additions go. It was written from the source in this clone on 2026-11-28; nothing was built.
+
+## 0. What was and was not checked
+
+Read in source: `AGENTS.md`, `docs/architecture.md`, root `Cargo.toml`, `xtask/src/main.rs`,
+`crates/ui-egui/src/{dock,panels,menus,state,brand}.rs`, `panels/{misc,markers_panel}.rs`,
+`crates/engine/src/commands.rs`, `docs/brand/LICENSE-brand.txt`, and the `Cargo.toml` and file lists of
+`~/workspace/afif/crates/{afif-time,afif-taxonomy,afif-model,afif-library,afif-review}`.
+
+NOT done in this session:
+- `cargo xtask ci` was not run by the agent that wrote this file (it had file access only, no shell).
+  The operator reported that the tests of the untouched clone pass. Re-run it at the start of Step 2 and
+  record the result.
+- Playing the real proxy in FilmCraft was not checked (see Step 2, check 0).
+- Not read: `docs/control-protocol.md`, `docs/agents.md`, `crates/ui-egui/src/{i18n,automation,control}.rs`,
+  `standards/*` in storytold/craft-contrib (AGENTS.md says to read them before UI work, naming, licences).
+  The `afif-*` sources were not read beyond their manifests, so their public APIs are unverified here.
+
+## 1. Panels and docks
+
+- `crates/ui-egui/src/dock.rs`: `enum PanelKind` (29 variants), `PanelKind::ALL: [PanelKind; 29]`
+  (the array length is part of the type: a new variant needs the length bumped), `title()`,
+  `from_name()` (matches variant name or title, so `panel.Review` works by name), optional
+  `window_shortcut()`. Built-in workspaces are made by `workspace_root(name)` (Assembly, Color, Effects,
+  Audio, Captions and Graphics, Script, ...) from `hsplit/vsplit/tabs` over `PanelKind`.
+- `crates/ui-egui/src/panels.rs`: `pub mod <panel>;` per panel file in `panels/`, and
+  `show(app, ui, p, rect)` dispatches `PanelKind::X => module::show(app, ui, rect)`. Anything not listed
+  falls to a "coming in a later milestone" placeholder.
+- Panel view state is a serde struct kept in `UiState` (`crates/ui-egui/src/state.rs`, field plus
+  `Default` line, e.g. `markers_panel`), so `ui.inspect` / `ui.set` can read it. Persistent layouts store
+  `PanelKind` ids, so adding a variant is backward compatible.
+- Closest model for a list panel that seeks: `panels/markers_panel.rs` (search box, filter chips,
+  `ScrollArea`, one row per marker, click seeks). It calls `session.set_playhead` directly in places; the
+  Review panel should dispatch commands instead (AGENTS.md rule 14).
+
+## 2. Commands, shortcuts, automation ids, translation
+
+- Engine commands: `crates/engine/src/commands.rs` (`cmd!(id, label, menu, shortcut, params_doc, enabled,
+  run)` for actions; `query!` for read-only). `Session::execute(id, params)` is the entry point; edits go
+  through `Session::edit` / `edit_sequence`, which push project snapshots on the undo stack.
+- UI-only commands: `UI_COMMANDS` in `crates/ui-egui/src/menus.rs` (`uic!` lines); `menus::invoke` is the
+  single entry for menus, shortcuts and the control channel and also does UI side effects (parking
+  playback, revealing the playhead).
+- Automation ids: every interactive widget calls `app.auto.add_response("<id>", &response, <label>)`
+  (the Markers panel uses ids like `markers.row.<marker id>`). Ours: `review.suggestion.<id>`,
+  `review.annotation.<id>`, `review.makeAnnotation.<id>`.
+- Strings: `tl!("English")` and `tlf!("... {n}", n = ...)`; English only in feature changes.
+- Colours and sizes come from `app.tokens` (theme tokens); no hard-coded colours.
+- Not verified: how `i18n.rs` registers new keys, and whether Window menu entries are generated from
+  `PanelKind::ALL`. Read both before Step 2 changes.
+
+## 3. Markers
+
+`Sequence.markers` is a `Vec<Marker>` sorted by `start`; a `Marker` holds `id`, `start` and `duration`
+(ticks), `name`, `comment`, `kind` (`MarkerKind::Comment`, chapters), `color` (preset `Label` or custom
+hex), `author`, `url`. Commands: `markers.add` (params `time`, `name`, `comment`, `color`, `author`,
+`durationFrames`), `markers.goNext`, `markers.goPrev`, `markers.clearCurrent`, `markers.clearAll`, and
+others in `commands.rs` around lines 3030 to 3240. Markers live in the project (undo is free, saved in
+the `.fcproj`).
+
+Annotations are not markers: an annotation has topic, tier, modality, state and a history that Warnwatch
+stores in `review/annotations.json` and `history/*.jsonl`. Decision W2 below keeps them in the
+`afif-review` store, not in `Project`. On the timeline they are drawn as lanes or as derived markers
+(Step 4); they are never stored as markers.
+
+## 4. Footage, sequence, seek
+
+- `file.import {paths, bin?, ...}` adds media items to the project.
+- `file.newSequence {fromItems: [itemId], ...}` creates a sequence from items (frame rate, size and
+  sample rate taken from the clip; check this in Step 2).
+- Program monitor seek: `playhead.set {time: ticks | frame | seconds | timecode}` (needs an open
+  sequence). Stepping: `playhead.step {frames}`. Source monitor seek: `source.setPlayhead {time | frame |
+  seconds}`.
+- Risk to test (unverified): `menus.rs` parks playback for step and edit-point commands (`parks_playhead`),
+  and `playhead.set` is not in that list. Clicking a suggestion while the program is playing may be
+  overwritten by the playback clock. Step 2 must test this and fix it in the way the existing parking
+  works, not with a workaround in the panel.
+
+## 5. Where the Review panel goes, and the files that need a registration line
+
+New right-hand panel `Review` (tabs: Suggestions, Annotations, later Patches), docked right of Program in
+a new built-in workspace "Review" (Project, Source, Program, Timeline, Review).
+
+New code:
+- `crates/engine/src/review.rs` (L4): session-side review state (open cut, store, selection) and the
+  `review.*` commands: `review.open {cutDir}`, `review.suggestions` (query), `review.seek {suggestion}`,
+  later `review.makeAnnotation`, `review.undo`, `review.redo`. Everything a panel does is a command, and
+  every command works headless.
+- `crates/ui-egui/src/panels/review.rs` (L5): the panel body.
+- Moved-in crates under `crates/` (section 6).
+
+One registration line each in existing files:
+- `crates/ui-egui/src/dock.rs`: `PanelKind::Review`, the `ALL` length, `title()`, workspace "Review".
+- `crates/ui-egui/src/panels.rs`: `pub mod review;` and the `show` arm.
+- `crates/ui-egui/src/state.rs`: `UiState` field and `Default` line.
+- `crates/ui-egui/src/menus.rs`: only if a UI command is needed (e.g. open the panel), otherwise none.
+- `crates/engine/src/commands.rs` (command list) and the engine `lib.rs` (`mod review`),
+  `crates/engine/Cargo.toml` (dependencies on the moved-in crates).
+- `xtask/src/main.rs` `LAYERS` (and `docs/architecture.md` section 1): `short()` only strips the
+  `filmcraft-` prefix, so a crate named `afif-review` is "not assigned a layer" until it has its own
+  entry (e.g. `("afif-review", 2)`). Keep the `afif-` names.
+- `ATTRIBUTION.md` (rows for the copied crates) and a one-line note in `docs/`.
+
+## 6. Which `afif-*` crates move in
+
+Manifests read: all five depend only on `serde`, `serde_json` and (library) `sha2`, plus each other, and use
+workspace edition, rust-version and `[lints] workspace = true`. FilmCraft's workspace uses edition 2024,
+rust-version 1.95, egui 0.37, and already has `serde` and `serde_json`.
+
+| Crate | Layer | Verdict |
+|---|---|---|
+| `afif-taxonomy` | L0 | moves unchanged (data only) |
+| `afif-time` | L0 | moves; used only at the file boundary (section 7). Inside the app, FilmCraft's `Tick` and `FrameRate` are the only time math |
+| `afif-model` | L1 | moves unchanged (serde types, schema versions) |
+| `afif-library` | L2 | moves; reads the cut's `derived/` behind the manifest gate, masks restricted text. Check that `sha2` is acceptable (below) |
+| `afif-review` | L2 | moves; annotation store, history with undo and redo, overlap rules, validator, disk I/O |
+| `afif-profile`, `afif-render`, `afif-export`, `afif-pipeline`, `afif-media`, `afif-edits` | L2/L3 | NOT moved in Step 2 to 4. FilmCraft's render and export replace render/export; pipeline and edits come with Steps 5 and 6 as needed |
+| `afif-playback`, `afif-engine`, `afif-host`, `afif-ui-egui`, `afif-automation`, apps | L3 to L6 | NOT moved: FilmCraft's playback, engine, UI and automation replace them. The mpv work stays in `~/workspace/afif` as reference |
+
+Things that will need fixing on the way in (unverified until compiled):
+- FilmCraft's lint table differs from Afif's. Fix the code; do not add `allow` attributes (rule 13).
+- Rule 26: a dependency's licence must be on `standards/licences.md`. `serde`, `serde_json` are in the
+  workspace already; `sha2` was not seen in the part of the root `Cargo.toml` that was read. Check
+  `Cargo.lock` and the standard before adding it; if it is not acceptable, use what the workspace already
+  uses for hashing.
+- Tests in moved crates keep their layout; new tests follow rules 27 to 31 (behaviour, relations, one
+  integration binary `tests/it/main.rs` per crate).
+- `cargo xtask wasm` type-checks every L0 to L4 crate for wasm32; moved crates use `std::fs`, which
+  compiles, but run it.
+
+## 7. Ticks and milliseconds (the boundary)
+
+FilmCraft time is `Tick(i64)` at 254 016 000 000 per second; Warnwatch review files store milliseconds.
+Inside the app only ticks exist. The conversion happens in one place, `crates/engine/src/review/time.rs`,
+used only when review files are read or written.
+
+- ms to ticks is exact: 1 ms = 254 016 000 ticks, so reading never loses anything.
+- ticks to ms is not exact for most frame starts: at 24000/1001 a frame is 10 594 584 000 ticks
+  (41.708 ms), so frame starts are not whole milliseconds. Writing needs one explicit rounding rule.
+- Hypothesis to confirm in Step 3: a start must never round to before its own frame (floor would put a
+  frame start into the previous frame). Reading snaps the millisecond value to the nearest frame with
+  `FrameRate::snap`; writing uses the rounding that makes `frame -> ms -> tick -> frame_at` return the same
+  frame. Check whether `afif-time` already defines this rule (it was written for the same problem) and
+  reuse it, rather than inventing a second one.
+- Test: every frame boundary of the real proxy (24000/1001, about 72 246 frames) round-trips to the same
+  frame, and an annotation read from a Warnwatch file and written back unchanged leaves the file's
+  millisecond values byte-identical.
+
+## 8. Branding
+
+- `docs/brand/` holds the ArtCraft marks; `crates/ui-egui/src/brand.rs` includes the wordmark PNGs with
+  `include_bytes!`. `docs/brand/LICENSE-brand.txt` allows the marks only inside FilmCraft itself and copies
+  of this repository. A modified version that is distributed or published must remove or replace them,
+  must not be called ArtCraft, and may say in plain text that it is based on FilmCraft by the ArtCraft team.
+- This fork stays on one disk, so nothing has to change today. Before sharing it: replace the marks
+  (`brand.rs`, `docs/brand/`), the window and about-box names, and the credits. Not yet searched: other uses
+  of the name in `README.md`, `NOTICE`, `packaging/`, `assets/` and `credits.rs`.
+- Decision W1: do not rename crates or the `filmcraft_*` identifiers. Only user-visible names change,
+  later.
+
+## 9. Decisions made in Step 1
+
+- W1: keep crate names and identifiers (section 8).
+- W2: annotations live in the `afif-review` store, with its own history, and `review.undo` / `review.redo`
+  commands; the engine's project undo stays for timeline edits. Not stored in `Project`, so the
+  Warnwatch files stay the source of truth. Open point for Step 3: whether Ctrl+Z follows panel focus.
+- W3: the Review panel is driven only through `review.*` commands, so the CLI, control channel and MCP can
+  do everything it does (rule 14).
+- W4: suggestion data is the real cut's (3 audio hit groups, 6 visual hit groups in S01E04), read through
+  `afif-library` with restricted text masked. No dummy data.
+- W5 (WC1): a Review row seeks by **frame number** at the sequence rate, with the frame chosen by
+  `afif_time::Fps::ms_to_frame` (nearest frame, half up). It does not send milliseconds as ticks:
+  FilmCraft's `set_playhead` floors a tick to the frame boundary, so half the cut's millisecond
+  starts landed one frame early. The panel still stops playback before seeking, as it did before.
+
+## 10. Build steps after this one (one step per session)
+
+Each step ends with `cargo fmt --check`, clippy and tests for the crates changed, `cargo xtask layers` when
+dependencies change, a control-channel check (`cargo run -p filmcraft -- --control 9886`, `ui.screenshot`
+that is looked at, plus the accessibility tree), a decision line, a roadmap line, and one commit whose
+subject starts with a task id (e.g. `WC2: ...`). Say what ran and what did not.
+
+- Step 2, read-only Suggestions panel. Check 0: re-run `cargo xtask ci`; import a copy of the real proxy
+  and confirm it plays about 60 s with sound and seeks within about half a second. If not, stop and report:
+  the fork premise fails. Then: moved-in crates registered in LAYERS; `review.open`, `review.suggestions`,
+  `review.seek`; panel with rows from the real S01E04 cut; click seeks the Program monitor (and the Source
+  monitor when that is the active surface); test seeking while playing. Restricted text stays masked in
+  rows, tooltips, logs and automation results.
+- Step 3, "Make annotation" from a suggestion, written through `afif-review` to `review/annotations.json`
+  on a copy of the cut under `scratch/`, with undo and redo, the tick/ms boundary and its tests (section 7).
+- Step 4, annotation lanes on the timeline, one per topic in the fixed taxonomy order, drawn from the store.
+- Step 5, Patches panel: export a clip range with a rectangle for ComfyUI, import the result into the
+  Project panel, compose it over the main track.
+- Step 6, "Apply edits and cuts" side panel that skips and mutes during playback.
+
+## 11. Open questions for the operator
+
+- Does Ctrl+Z follow panel focus (Review history) or stay on the timeline? (W2, decide in Step 3.)
+- Is `sha2` acceptable under `standards/licences.md`? (section 6)
+- Should the Review workspace replace "Assembly" as the default? (Step 2 can leave it opt-in.)
+
+## 12. WC1: the click is frame-accurate (2026-11-28)
+
+- **Verified live**: the control-channel check in `plan/click-check/` (gitignored notebook) opened
+  S01E04 in the Review panel, clicked 7 rows across Events / Hits / Visual and read `ui.inspect`
+  back. Before the fix, 2 of 7 (`Hits 1`, `Visual 5`) landed one frame early; after, 7 of 7 land on
+  `afif_time::Fps::ms_to_frame(start_ms)`. The sequence is 1440x720, 24000/1001. Seeking while
+  playing also worked: `ui.playback play`, click `Hits 1` → playback stopped, playhead frame 20195.
+  A panel screenshot (`review-hits.png`) and `ui.elements` were read; no AccessKit tree tool was
+  available in the control protocol (only the automation registry).
+- **Verified by test**: `cargo fmt --check`; `cargo clippy -p filmcraft-ui-egui --all-targets --
+  -D warnings`; `cargo test -p filmcraft-ui-egui review` (19 passed). The new regression test
+  uses the two real cut starts that used to land early.
+- **Written, not run**: no `cargo xtask ci` / `xtask layers` / `xtask wasm` (no dependency or asset
+  changes; `filmcraft-time` was already a dependency) and no smoothness measurement of the proxy.
+  `standards/accessibility.md` was not present in this checkout, so it was not read.
+- Remaining: the direct control-channel `engine.execute playhead.set` still does not park playback
+  (`playhead.set` is not in `menus::parks_playhead`); the panel parks it itself. Keep this as an
+  open point for Step 2 rather than widening WC1.
