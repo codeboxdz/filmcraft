@@ -24,13 +24,87 @@ fn cut_dir(p: &Value) -> crate::Result<PathBuf> {
     Ok(cut)
 }
 
-/// Read the cut's annotations. A query: it changes nothing and writes nothing.
+/// Read the cut's annotations and the validator's result. A query: writes nothing.
 pub(crate) fn annotations(_s: &mut Session, p: &Value) -> Result<Value> {
     let cut = cut_dir(p)?;
     let now = now_ms();
     let store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.annotations", e.to_string()))?;
     let list = serde_json::to_value(&store.file().annotations).map_err(|e| bad("review.annotations", e.to_string()))?;
-    Ok(json!({"annotations": list}))
+    let issues: Vec<Value> = afif_review::validate::validate(store.file())
+        .into_iter()
+        .map(|i| {
+            json!({
+                "severity": if i.severity == afif_review::validate::Severity::Error { "error" } else { "warning" },
+                "code": i.code,
+                "message": i.message,
+                "annotationId": i.annotation_id,
+            })
+        })
+        .collect();
+    Ok(json!({"annotations": list, "issues": issues}))
+}
+
+/// Edit one annotation's topic, text, tags or modality. One `update` history op, validated by the
+/// store's patch rules (≤140-char description, closed tag list, F5 locale template).
+pub(crate) fn update_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.updateAnnotation";
+    let cut = cut_dir(p)?;
+    let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Err(bad(CMD, "need id: the annotation to edit"));
+    };
+    let locale = p.get("locale").and_then(Value::as_str).unwrap_or("en").to_string();
+    let patch = AnnotationPatch {
+        cut_locale: locale,
+        slug: p.get("topic").and_then(Value::as_str).map(str::to_string),
+        tier: p.get("tier").and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()),
+        count: match p.get("count") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(CMD, "count must be a non-negative integer"))?)),
+        },
+        description_en: p.get("description_en").and_then(Value::as_str).map(str::to_string),
+        description_fr: p.get("description_fr").and_then(Value::as_str).map(str::to_string),
+        detail_en: p.get("detail_en").and_then(Value::as_str).map(str::to_string),
+        detail_fr: p.get("detail_fr").and_then(Value::as_str).map(str::to_string),
+        modality: p.get("modality").and_then(Value::as_str).unwrap_or("").to_string(),
+        modality_override: p.get("modality_override").and_then(Value::as_bool).unwrap_or(false),
+        tags: p.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        evidence: p.get("evidence").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        ..AnnotationPatch::default()
+    };
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let outcome = store.update(id, &patch, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let Some(after) = outcome.after else { return Err(bad(CMD, "the annotation was not updated")) };
+    Ok(json!({"annotation": serde_json::to_value(after).map_err(|e| bad(CMD, e.to_string()))?}))
+}
+
+/// Set the workflow state. Warnwatch allows any valid state from any state; invalid states refused.
+pub(crate) fn set_state(_s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.setState";
+    let cut = cut_dir(p)?;
+    let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Err(bad(CMD, "need id")) };
+    let Some(text) = p.get("state").and_then(Value::as_str) else { return Err(bad(CMD, "need state")) };
+    let Some(state) = afif_model::annotations::State::parse(text) else {
+        return Err(bad(CMD, format!("invalid state {text:?}")));
+    };
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let outcome = store.set_state(id, state, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let Some(after) = outcome.after else { return Err(bad(CMD, "the annotation was not updated")) };
+    Ok(json!({"annotation": serde_json::to_value(after).map_err(|e| bad(CMD, e.to_string()))?}))
+}
+
+/// Delete one annotation. The store's delete history line keeps `before`, so the evidence is not
+/// lost and undo restores the whole annotation.
+pub(crate) fn delete_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.deleteAnnotation";
+    let cut = cut_dir(p)?;
+    let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Err(bad(CMD, "need id")) };
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let outcome = store.delete(id, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let Some(before) = outcome.before else { return Err(bad(CMD, "the annotation was not deleted")) };
+    Ok(json!({"deleted": serde_json::to_value(before).map_err(|e| bad(CMD, e.to_string()))?}))
 }
 
 /// Undo the newest annotation change, through the store's own history.
@@ -219,7 +293,7 @@ mod tests {
     use afif_model::annotations::AnnotationsFile;
     use serde_json::{Value, json};
 
-    use super::{annotations, make_annotation, nudge_span, redo, set_span, undo};
+    use super::{annotations, delete_annotation, make_annotation, nudge_span, redo, set_span, set_state, undo, update_annotation};
     use crate::Session;
 
     fn copy_dir(src: &Path, dst: &Path) {
@@ -389,6 +463,55 @@ mod tests {
         let back: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
         assert_eq!(back.annotations[0].span_ms, [start, end], "a nudge is one undo step");
 
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn inspector_edits_are_one_history_op_and_retime_keeps_the_state() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-inspector-{nanos}"));
+        let cut = root.join("cut");
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &cut);
+        let ann_path = cut.join("review/annotations.json");
+        let before: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        let id = before.annotations[0].id.clone();
+        let s = &mut Session::default();
+        let base = json!({"cutDir": cut.to_str().unwrap(), "id": id});
+
+        let validated = set_state(s, &json!({"cutDir": cut.to_str().unwrap(), "id": id, "state": "validated"})).unwrap();
+        assert_eq!(validated["annotation"]["state"], "validated");
+        assert!(validated["annotation"]["reviewed_ms"].as_i64().is_some());
+        assert!(set_state(s, &json!({"cutDir": cut.to_str().unwrap(), "id": id, "state": "nonsense"})).is_err());
+
+        // Warnwatch does not reset a validated annotation on retime; only stale evidence asks for a
+        // re-check, and that is a manual state change.
+        let retimed = set_span(s, &json!({"cutDir": cut.to_str().unwrap(), "id": id, "start_ms": 825_170, "end_ms": 827_410})).unwrap();
+        assert_eq!(retimed["annotation"]["state"], "validated", "retime must not change the state");
+
+        let mut long = base.clone();
+        long["description_en"] = json!("x".repeat(141));
+        assert!(update_annotation(s, &long).is_err(), "the 140 character cap is enforced");
+
+        let mut edit = base.clone();
+        edit["description_fr"] = json!("Une description écrite à la main.");
+        let edited = update_annotation(s, &edit).unwrap();
+        assert_eq!(edited["annotation"]["description"]["fr"], "Une description écrite à la main.");
+        assert_eq!(edited["annotation"]["topic"]["slug"], before.annotations[0].topic.slug);
+
+        let deleted = delete_annotation(s, &base).unwrap();
+        assert_eq!(deleted["deleted"]["evidence"], json!(before.annotations[0].evidence));
+        undo(s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        let restored: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        let found = restored.annotations.iter().find(|a| a.id == id).expect("undo restores the deleted annotation");
+        assert_eq!(found.evidence, before.annotations[0].evidence, "evidence survives delete + undo");
+        for a in &restored.annotations {
+            if a.id != id {
+                let original = before.annotations.iter().find(|b| b.id == a.id).unwrap();
+                assert_eq!(a, original, "untouched annotation stays identical");
+            }
+        }
+        let issues = annotations(s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        assert!(issues["issues"].is_array(), "the validator result is inline");
         fs::remove_dir_all(&root).unwrap();
     }
 }

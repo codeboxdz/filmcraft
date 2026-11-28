@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use afif_model::annotations::{ANNOTATIONS_FORMAT, Annotation, AnnotationsFile};
+use afif_model::annotations::{ANNOTATIONS_FORMAT, Annotation, AnnotationsFile, DEFAULT_AUTHOR, State};
 use afif_model::history::HistoryOp;
 
 use crate::disk::{MAX_REVIEW_BYTES, annotations_path, read_json, write_json};
@@ -94,6 +94,27 @@ impl AnnotationStore {
             append_change(&self.cut_dir, HistoryOp::Delete, &before.id, Some(before), None, now_ms)?;
         }
         Ok(outcome)
+    }
+
+    /// Set the workflow state as one history op. Validated and disputed records get the audit
+    /// fields Warnwatch's `annotation_set_state` writes. Other states leave them alone.
+    pub fn set_state(&mut self, id: &str, state: State, now_ms: i64) -> Result<WriteOutcome> {
+        let idx = self.file.annotations.iter().position(|a| a.id == id).ok_or_else(|| ReviewError::Patch(crate::PatchError::NotFound(id.to_string())))?;
+        let Some(before) = self.file.annotations.get(idx).cloned() else {
+            return Err(ReviewError::Patch(crate::PatchError::NotFound(id.to_string())));
+        };
+        let mut after = before.clone();
+        after.state = state.as_str().to_string();
+        if matches!(state, State::Validated | State::Disputed) {
+            after.reviewed_ms = Some(now_ms);
+            after.reviewed_by = Some(DEFAULT_AUTHOR.to_string());
+        }
+        after.updated_ms = now_ms;
+        self.file.annotations[idx] = after.clone();
+        self.file.updated_ms = now_ms;
+        self.save()?;
+        append_change(&self.cut_dir, HistoryOp::Update, id, Some(&before), Some(&after), now_ms)?;
+        Ok(WriteOutcome { before: Some(before), after: Some(after) })
     }
 
     /// Undo the newest undoable change.

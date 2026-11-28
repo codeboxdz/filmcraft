@@ -178,6 +178,18 @@ used only when review files are read or written.
   `sensory.loud_noise`, `sensory.motion`, `sensory.gross_out`. This is **not** a lane bug: the lane
   renderer adds every row of `topics()` (43), not just `v1` (34). A test now pins the 43/34/9 split
   and asserts those nine slugs still have lanes.
+- W17 (WC7): Left / Right also nudge the focused handle by one frame (Shift ten), alongside `[` / `]`.
+  Arrow keys are FilmCraft's frame-step shortcuts, so they are consumed only while a review handle
+  actually has focus; brackets have no binding and never clash.
+- W16 (WC7): the synthetic hit list is stored as typed `HitSpan`s, not JSON values: deserialising
+  999 values on every paint/interact was what made lane cost grow with total spans, not with drawn
+  spans.
+- W15 (WC7): a retime does **not** change an annotation's state. Warnwatch's `annotation_put` update
+  only replaces `span_ms` (and other fields); only stale evidence asks for a manual re-check.
+- W14 (WC7): state buttons mirror Warnwatch's Studio inspector — Validate, Dispute, Draft. The
+  backend accepts any of the five valid states from any state and refuses invalid ones; the other
+  two (`needs_review`, `needs_changes`) are readable but not offered as buttons because Studio does
+  not offer them either.
 - W13 (WC6): keyboard retime uses `[` (back) and `]` (forward), one frame each, ten with Shift.
   These keys have no FilmCraft command binding, so no global shortcut was added. A handle click calls
   `request_focus()` on the handle widget; the focused widget id is visible in `ui.inspect`.
@@ -187,8 +199,9 @@ used only when review files are read or written.
   and leaves only the frame grid.
 - W11 (WC6): an inverted, zero-length or shorter-than-one-frame span is **refused**, not swapped —
   the evidence hit decides the correct direction (Warnwatch todo 21). Negative, non-finite, huge and
-  out-of-range values are refused by the command before any write; spans are clamped to the imported
-  cut's duration when a sequence is open.
+  out-of-range values are refused by the command before any write. An `end_ms` beyond the imported
+  cut's duration is **clamped** to that duration and then grid-snapped; if that leaves less than one
+  frame the call is refused. The >24 h guard rejects absurd values instead of clamping them.
 - W10 (WC5): the hits lane is coloured by **tier** (1 `render_green`, 2 `render_yellow`,
   3 `danger`, 4 `playhead`, all theme tokens). `segment` / `timing_untrusted` spans are outlined and
   hatched instead of solid, so they cannot be mistaken for mute-safe word/cue spans. A hit with a
@@ -387,3 +400,36 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
   `wasm` not run; no physical input. Real cut untouched, `fixtures/` still uncommitted.
 - Next slices, in this order: (1) waveform from `peaks.json`; (2) shots lane. The drag handles from
   the earlier ordering are done in this step.
+
+## 18. WC7: annotation inspector and the WC6 follow-ups (2026-11-28)
+
+- Inspector in the Review panel: state buttons (Validate / Dispute / Draft, as Warnwatch's Studio
+  exposes), topic menu, EN/FR description and detail editors with a live character count, closed tag
+  list (max three), modality override / derived, inline validator issues, and Delete. Every control
+  is a registered command — `review.updateAnnotation`, `review.setState`, `review.deleteAnnotation`
+  — one Warnwatch-shaped `update` / `delete` history op each. Text gating lives in the store patch
+  rules, not in the widget.
+- **Verified by test**: engine tests on the real fixture prove valid edits, the 140-char cap,
+  invalid-state refusal, retime keeping `validated`, delete-with-undo preserving evidence, and
+  untouched annotations staying identical. Two headless egui tests feed raw pointer events:
+  press → move → Escape → release leaves the file and history unchanged; press → move → release
+  writes exactly one history op. A third asserts the inspector controls are drawn with real rects.
+- **Verified live** (scratch only): `review.setState` wrote `validated` plus `reviewed_ms/by`;
+  `review.updateAnnotation` changed the FR description and left the state alone;
+  `review.deleteAnnotation` removed it and undo restored the evidence `hit:hit_288dc9c1`.
+- **WC6 follow-ups**: (1) headless Escape/commit tests above; (2) lane cost grew with *total* spans
+  because 999 JSON values were deserialised on every paint and interact — the load list is now typed
+  `HitSpan`s. Re-measured `perf.stats.ui.reviewLaneMs`: real hits **0.2535 ms**, synthetic 999-span
+  load **1.4281 ms** (was 0.4088 / 2.9808 ms); (3) W11 refined: >24 h values are refused, an end
+  beyond the cut duration is clamped then grid-snapped, inverted is refused — code, test and text
+  agree; (4) Left / Right now nudge the focused handle one frame (Shift ten) alongside `[` / `]`,
+  and are consumed while that handle has focus so FilmCraft's frame-step shortcut does not also run;
+  (5) the two annotations in the real cut created around 13:03 carry the WC2 test params (span
+  `[825170, 827410]`, `language.profanity`, evidence `hit:hit_288dc9c1`, both locales filled). They
+  were not written by any WC3–WC7 check and were not touched.
+- **Written, not run**: the inspector buttons themselves were not clicked live — in the running
+  docked layout the annotation rows/inspector fell outside the visible panel, so a synthetic click
+  could not reach them; the same controls were exercised headlessly. Arrow-key clash was checked in
+  code, not with a physical keyboard. `xtask ci` / `assets` / `wasm` not run. Real cut untouched;
+  `fixtures/` uncommitted.
+- Next slices: waveform from `peaks.json`, then shots lane.

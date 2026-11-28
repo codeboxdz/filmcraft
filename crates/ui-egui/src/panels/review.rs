@@ -52,7 +52,25 @@ pub struct State {
     pub selected_edge: Option<String>,
     /// Synthetic hit copies for the load check only. Never written to disk or shown as data.
     #[serde(skip)]
-    pub debug_hits: Vec<Value>,
+    pub(crate) debug_hits: Vec<HitSpan>,
+    #[serde(skip)]
+    pub issues: Vec<Value>,
+    #[serde(skip)]
+    pub inspector_description_en: String,
+    #[serde(skip)]
+    pub inspector_description_fr: String,
+    #[serde(skip)]
+    pub inspector_detail_en: String,
+    #[serde(skip)]
+    pub inspector_detail_fr: String,
+    #[serde(skip)]
+    pub inspector_tags: Vec<String>,
+    #[serde(skip)]
+    pub inspector_modality: String,
+    #[serde(skip)]
+    pub inspector_override: bool,
+    #[serde(skip)]
+    pub inspector_focus: bool,
     /// Show every taxonomy topic as a lane, not just the ones with annotations.
     #[serde(default)]
     pub show_all_lanes: bool,
@@ -156,9 +174,29 @@ fn open_video(app: &mut FilmcraftApp, state: &mut State, detail: &CutDetail) {
 /// file as the panel.
 pub(crate) fn refresh_annotations(app: &mut FilmcraftApp, state: &mut State) {
     match app.session.execute("review.annotations", json!({"cutDir": state.cut_path.trim()})) {
-        Ok(v) => state.annotations = v.get("annotations").and_then(Value::as_array).cloned().unwrap_or_default(),
+        Ok(v) => {
+            state.annotations = v.get("annotations").and_then(Value::as_array).cloned().unwrap_or_default();
+            state.issues = v.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
+        }
         Err(e) => state.message = e.to_string(),
     }
+}
+
+/// Select an annotation everywhere and copy its fields into the inspector buffers.
+pub(crate) fn select_annotation(state: &mut State, id: &str) {
+    let text = |map: Option<&Value>, loc: &str| map.and_then(|m| m.get(loc)).and_then(Value::as_str).unwrap_or_default().to_string();
+    let ann = state.annotations.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id));
+    state.selected_annotation = Some(id.to_string());
+    state.selected_hit = None;
+    state.inspector_description_en = text(ann.and_then(|a| a.get("description")), "en");
+    state.inspector_description_fr = text(ann.and_then(|a| a.get("description")), "fr");
+    state.inspector_detail_en = text(ann.and_then(|a| a.get("detail")), "en");
+    state.inspector_detail_fr = text(ann.and_then(|a| a.get("detail")), "fr");
+    state.inspector_tags =
+        ann.and_then(|a| a.get("tags").and_then(Value::as_array)).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    state.inspector_modality = ann.and_then(|a| a.get("modality").and_then(Value::as_str)).unwrap_or("audio").to_string();
+    state.inspector_override = ann.and_then(|a| a.get("modality_override").and_then(Value::as_bool)).unwrap_or(false);
+    state.inspector_focus = true;
 }
 
 /// Create one annotation from the selected hit row. The row's text is already masked; only its
@@ -194,6 +232,21 @@ fn make_annotation(app: &mut FilmcraftApp, state: &mut State, row: &Row) {
     }
 }
 
+/// One cacheable hit span for the lane. Parsing JSON on every paint made lane cost grow with the
+/// *total* number of spans, so the load-test copies are stored in this typed form instead.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HitSpan {
+    pub(crate) id: String,
+    pub(crate) start_ms: i64,
+    pub(crate) end_ms: i64,
+    pub(crate) tier: Option<u8>,
+    pub(crate) timing: Option<String>,
+    pub(crate) timing_untrusted: bool,
+    pub(crate) restricted: bool,
+    pub(crate) annotated: bool,
+    pub(crate) row: usize,
+}
+
 /// Fill a **synthetic, in-memory-only** hit list by repeating the loaded cut's real hit spans at
 /// offsets. Used for the lane load check; it is never written to disk and is labelled in the UI.
 pub(crate) fn synthetic_hits(app: &mut FilmcraftApp, copies: i64) -> Value {
@@ -211,21 +264,22 @@ pub(crate) fn synthetic_hits(app: &mut FilmcraftApp, copies: i64) -> Value {
     for c in 0..copies {
         for (i, (start, end, tier, restricted)) in base.iter().enumerate() {
             let offset = c * 20_000;
-            out.push(json!({
-                "id": format!("syn_{c}_{i}"),
-                "start_ms": start + offset,
-                "end_ms": end + offset,
-                "tier": tier,
-                "timing": "word",
-                "timing_untrusted": false,
-                "restricted": restricted,
-                "annotated": false,
-                "row": 0,
-            }));
+            out.push(HitSpan {
+                id: format!("syn_{c}_{i}"),
+                start_ms: start + offset,
+                end_ms: end + offset,
+                tier: *tier,
+                timing: Some("word".to_string()),
+                timing_untrusted: false,
+                restricted: *restricted,
+                annotated: false,
+                row: 0,
+            });
         }
     }
-    app.ui.review_panel.debug_hits = out.clone();
-    json!({"spans": out.len(), "synthetic": true})
+    let count = out.len();
+    app.ui.review_panel.debug_hits = out;
+    json!({"spans": count, "synthetic": true})
 }
 
 /// The frame a cut's millisecond time belongs to, at the sequence rate.
@@ -295,6 +349,7 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     make_button(app, ui, state, &rows);
     list(app, ui, state, &rows);
     annotation_list(app, ui, state);
+    inspector(app, ui, state);
 }
 
 /// The smallest way to create and step back through annotations: buttons above the list.
@@ -352,18 +407,19 @@ fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
     ui.separator();
     ui.label(tlf!("Annotations ({n})", n = state.annotations.len()));
     // Newest first: the annotation just made is visible without scrolling.
-    for a in state.annotations.iter().rev() {
-        let id = a.get("id").and_then(Value::as_str).unwrap_or("?");
+    for index in (0..state.annotations.len()).rev() {
+        let a = state.annotations[index].clone();
+        let id = a.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
         let slug = a.get("topic").and_then(|v| v.get("slug")).and_then(Value::as_str).unwrap_or("?");
         let status = a.get("state").and_then(Value::as_str).unwrap_or("?");
         let span = a.get("span_ms").and_then(Value::as_array);
         let start = span.and_then(|s| s.first()).and_then(Value::as_i64);
         let end = span.and_then(|s| s.get(1)).and_then(Value::as_i64);
         let mut text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
-        if untrusted_evidence(state, a) {
+        if untrusted_evidence(state, &a) {
             text.push_str(tl!(" · segment timing (not mute-safe)"));
         }
-        let selected = state.selected_annotation.as_deref() == Some(id);
+        let selected = state.selected_annotation.as_deref() == Some(id.as_str());
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
         if selected || response.hovered() {
             ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
@@ -371,12 +427,151 @@ fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
         ui.painter().text(rect.min + vec2(4.0, 6.0), Align2::LEFT_TOP, &text, crate::theme::Tokens::ui(11.0), t.text);
         app.auto.add_response(&format!("review.annotation.{id}"), &response, slug);
         if response.clicked() {
-            state.selected_annotation = Some(id.to_string());
+            select_annotation(state, &id);
             if let Some(ms) = start {
                 seek_ms(app, ms);
             }
         }
     }
+}
+
+fn run_annotation_command(app: &mut FilmcraftApp, state: &mut State, command: &str, mut params: Value) {
+    params["cutDir"] = json!(state.cut_path.trim());
+    match app.session.execute(command, params) {
+        Ok(_) => refresh_annotations(app, state),
+        Err(e) => state.message = e.to_string(),
+    }
+}
+
+/// The inspector for the selected annotation. Every control is a registered command with its own
+/// automation id; the gate is the store's patch validation, never this widget.
+fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    let Some(id) = state.selected_annotation.clone() else { return };
+    let ann = state.annotations.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned();
+    let Some(ann) = ann else { return };
+    let t = app.tokens;
+    let slug = ann.get("topic").and_then(|v| v.get("slug")).and_then(Value::as_str).unwrap_or("");
+    let tier = ann.get("topic").and_then(|v| v.get("tier")).and_then(Value::as_u64).unwrap_or(1);
+    let status = ann.get("state").and_then(Value::as_str).unwrap_or("draft").to_string();
+    let locale = state.detail.as_ref().and_then(|d| d.summary.language.as_deref()).unwrap_or("en").to_string();
+
+    egui::CollapsingHeader::new(tl!("Inspector")).default_open(true).show(ui, |ui| {
+        ui.label(egui::RichText::new(&id).color(t.text_dim));
+        ui.horizontal(|ui| {
+            for (value, label) in [("validated", "Validate"), ("disputed", "Dispute"), ("draft", "Draft")] {
+                let r = ui.add_enabled(status != value, egui::Button::new(label));
+                app.auto.add_response(&format!("review.state.{value}"), &r, label);
+                if r.clicked() {
+                    run_annotation_command(app, state, "review.setState", json!({"id": id, "state": value}));
+                }
+            }
+        });
+
+        let mut next_slug = slug.to_string();
+        let before = next_slug.clone();
+        let menu = ui.menu_button(lane_label(slug), |ui| {
+            for topic in afif_taxonomy::topics() {
+                if ui.button(topic.label_en).clicked() {
+                    next_slug = topic.slug.to_string();
+                    ui.close();
+                }
+            }
+        });
+        app.auto.add_response("review.inspector.topic", &menu.response, tl!("Topic"));
+        if next_slug != before {
+            run_annotation_command(app, state, "review.updateAnnotation", json!({"id": id, "topic": next_slug, "locale": locale}));
+        }
+        ui.label(format!("{} · tier {tier}", lane_label(slug)));
+
+        for (loc, buffer) in [("en", &mut state.inspector_description_en), ("fr", &mut state.inspector_description_fr)] {
+            let chars = buffer.chars().count();
+            let response = ui.add(
+                egui::TextEdit::singleline(buffer)
+                    .id(egui::Id::unique(format!("review.inspector.description.{loc}")))
+                    .hint_text(tlf!("Description ({loc})", loc = loc))
+                    .desired_width(ui.available_width()),
+            );
+            app.auto.add_response(&format!("review.inspector.description.{loc}"), &response, tl!("Description"));
+            if state.inspector_focus && loc == locale {
+                response.request_focus();
+                state.inspector_focus = false;
+            }
+            ui.label(egui::RichText::new(tlf!("{n}/140", n = chars)).color(if chars > 140 { t.danger } else { t.text_dim }));
+        }
+        for (loc, buffer) in [("en", &mut state.inspector_detail_en), ("fr", &mut state.inspector_detail_fr)] {
+            let response = ui.add(egui::TextEdit::singleline(buffer).hint_text(tlf!("Detail ({loc})", loc = loc)).desired_width(ui.available_width()));
+            app.auto.add_response(&format!("review.inspector.detail.{loc}"), &response, tl!("Detail"));
+        }
+        let save = ui.add(egui::Button::new(tl!("Save annotation text")));
+        app.auto.add_response("review.inspector.save", &save, tl!("Save annotation text"));
+        if save.clicked() {
+            run_annotation_command(
+                app,
+                state,
+                "review.updateAnnotation",
+                json!({
+                    "id": id, "locale": locale,
+                    "description_en": state.inspector_description_en, "description_fr": state.inspector_description_fr,
+                    "detail_en": state.inspector_detail_en, "detail_fr": state.inspector_detail_fr,
+                    "tags": state.inspector_tags, "modality": state.inspector_modality, "modality_override": state.inspector_override,
+                }),
+            );
+        }
+
+        ui.label(tl!("Tags (closed list, at most three)"));
+        ui.horizontal_wrapped(|ui| {
+            for tag in afif_taxonomy::tags_for(slug) {
+                let on = state.inspector_tags.iter().any(|x| x == tag);
+                let r = ui.selectable_label(on, tag);
+                app.auto.add_response(&format!("review.inspector.tag.{tag}"), &r, tag);
+                if r.clicked() {
+                    state.inspector_tags.retain(|x| x != tag);
+                    if !on && state.inspector_tags.len() < 3 {
+                        state.inspector_tags.push(tag.to_string());
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            for mode in ["audio", "visual", "both"] {
+                let on = state.inspector_override && state.inspector_modality == mode;
+                let r = ui.selectable_label(on, mode);
+                app.auto.add_response(&format!("review.inspector.modality.{mode}"), &r, mode);
+                if r.clicked() {
+                    state.inspector_override = true;
+                    state.inspector_modality = mode.to_string();
+                }
+            }
+            let r = ui.add(egui::Button::new(tl!("Derived")));
+            app.auto.add_response("review.inspector.modality.derived", &r, tl!("Derived"));
+            if r.clicked() {
+                state.inspector_override = false;
+            }
+        });
+
+        for issue in &state.issues {
+            let issue_id = issue.get("annotationId").and_then(Value::as_str);
+            if issue_id != Some(id.as_str()) && issue_id.is_some() {
+                continue;
+            }
+            if let Some(message) = issue.get("message").and_then(Value::as_str) {
+                ui.colored_label(if issue.get("severity").and_then(Value::as_str) == Some("error") { t.danger } else { t.render_yellow }, message);
+            }
+        }
+
+        let delete = ui.add(egui::Button::new(tl!("Delete annotation")));
+        app.auto.add_response("review.inspector.delete", &delete, tl!("Delete annotation"));
+        if delete.clicked() {
+            run_annotation_command(app, state, "review.deleteAnnotation", json!({"id": id}));
+            state.selected_annotation = None;
+        }
+    });
+}
+
+fn lane_label(slug: &str) -> String {
+    let label = slug.rsplit('.').next().unwrap_or(slug).replace('_', " ");
+    let mut chars = label.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn tab_bar(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, detail: &CutDetail) {

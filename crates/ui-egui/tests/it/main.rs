@@ -61,6 +61,7 @@ mod playhead_step_ui;
 mod project_panel_ui;
 mod properties_scroll_ui;
 mod remix_ui;
+mod review_retime_ui;
 mod script_ui;
 mod scripted;
 mod scrub_stop_ui;

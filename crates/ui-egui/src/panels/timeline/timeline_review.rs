@@ -11,10 +11,10 @@ use std::collections::HashSet;
 use afif_model::annotations::Annotation;
 use afif_review::overlap::{Lane, Span, lanes_for};
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::FilmcraftApp;
+use crate::panels::review::HitSpan;
 use crate::theme::Tokens;
 
 use super::Layout;
@@ -101,24 +101,10 @@ fn snap_edge(app: &FilmcraftApp, layout: &Layout, ms: i64, ignore_id: &str, no_c
 
 /// One machine hit, from `afif-library` (already masked) or from a clearly labelled synthetic load
 /// test. Never carries matched text into the UI.
-#[derive(Clone, Default, Deserialize)]
-#[serde(default)]
-struct HitSpan {
-    id: String,
-    start_ms: i64,
-    end_ms: i64,
-    tier: Option<u8>,
-    timing: Option<String>,
-    timing_untrusted: bool,
-    restricted: bool,
-    annotated: bool,
-    row: usize,
-}
-
 fn hit_spans(app: &FilmcraftApp) -> Vec<HitSpan> {
     let state = &app.ui.review_panel;
     if !state.debug_hits.is_empty() {
-        return state.debug_hits.iter().filter_map(|v| serde_json::from_value::<HitSpan>(v.clone()).ok()).collect();
+        return state.debug_hits.clone();
     }
     let Some(detail) = state.detail.as_deref() else { return Vec::new() };
     let refs: HashSet<String> =
@@ -421,7 +407,7 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
             let response = ui.interact(rect, egui::Id::unique(&id), Sense::click());
             app.auto.add_response(&id, &response, &label);
             if response.clicked() {
-                app.ui.review_panel.selected_annotation = Some(span.id.clone());
+                crate::panels::review::select_annotation(&mut app.ui.review_panel, &span.id);
                 crate::panels::review::seek_ms(app, span.start_ms);
             }
 
@@ -436,7 +422,7 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
                 let h = ui.interact(hrect, egui::Id::unique(&hid), Sense::click_and_drag());
                 app.auto.add_response(&hid, &h, &format!("{label} {} handle", edge.as_str()));
                 if h.clicked() || h.drag_started() {
-                    app.ui.review_panel.selected_annotation = Some(span.id.clone());
+                    crate::panels::review::select_annotation(&mut app.ui.review_panel, &span.id);
                     app.ui.review_panel.selected_edge = Some(edge.as_str().to_string());
                     h.request_focus();
                 }
@@ -486,18 +472,28 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
     }
 }
 
-/// Keyboard retime. `[` / `]` move the focused edge one frame; Shift makes it ten. These keys have
-/// no FilmCraft command binding, so this stays local to the selected annotation instead of adding a
-/// global shortcut.
+/// Keyboard retime. `[` / `]` and Left / Right move the focused edge one frame; Shift makes it ten.
+/// Brackets have no FilmCraft binding. Arrow keys are the engine's frame-step shortcuts, so while a
+/// handle actually holds focus they are consumed here instead of stepping the playhead.
 pub(crate) fn keyboard(app: &mut FilmcraftApp, ctx: &egui::Context) {
     if ctx.text_edit_focused() {
         return;
     }
     let Some(id) = app.ui.review_panel.selected_annotation.clone() else { return };
     let edge = app.ui.review_panel.selected_edge.clone().unwrap_or_else(|| "end".to_string());
-    let (back, forward, large) = ctx.input(|i| (i.key_pressed(egui::Key::OpenBracket), i.key_pressed(egui::Key::CloseBracket), i.modifiers.shift));
+    let handle_focused = app.ui.review_panel.selected_edge.is_some();
+    let (back, forward, large) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::OpenBracket) || (handle_focused && i.key_pressed(egui::Key::ArrowLeft)),
+            i.key_pressed(egui::Key::CloseBracket) || (handle_focused && i.key_pressed(egui::Key::ArrowRight)),
+            i.modifiers.shift,
+        )
+    });
     if !back && !forward {
         return;
+    }
+    if handle_focused {
+        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight, pressed: true, .. })));
     }
     let frames = if large { 10 } else { 1 };
     let frames = if back { -frames } else { frames };
