@@ -162,6 +162,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "afif-model"
+version = "0.20.1"
+dependencies = [
+ "afif-taxonomy",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "afif-review"
+version = "0.20.1"
+dependencies = [
+ "afif-model",
+ "afif-taxonomy",
+ "afif-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "afif-taxonomy"
+version = "0.20.1"
+
+[[package]]
 name = "afif-time"
 version = "0.20.1"
 
@@ -3033,6 +3057,9 @@ dependencies = [
 name = "filmcraft-engine"
 version = "0.20.1"
 dependencies = [
+ "afif-model",
+ "afif-review",
+ "afif-taxonomy",
  "chrono",
  "craft-docpath",
  "craft-media",

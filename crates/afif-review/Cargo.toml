@@ -1,0 +1,17 @@
+[package]
+name = "afif-review"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "L2: annotation store, history with undo and redo, dismissed hits, templates, overlap rules, validator."
+
+[lints]
+workspace = true
+
+[dependencies]
+afif-model = { path = "../afif-model" }
+afif-taxonomy = { path = "../afif-taxonomy" }
+afif-time = { path = "../afif-time" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

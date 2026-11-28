@@ -1,0 +1,10 @@
+[package]
+name = "afif-taxonomy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "L0: 8 categories, 43 topics, EN+FR labels, tiers 1-4, closed tag list."
+
+[lints]
+workspace = true

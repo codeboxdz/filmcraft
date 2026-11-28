@@ -1,0 +1,15 @@
+[package]
+name = "afif-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "L1: serde types (Annotation, Hit, Event, Profile, Edit, Settings) and schema versions."
+
+[lints]
+workspace = true
+
+[dependencies]
+afif-taxonomy = { path = "../afif-taxonomy" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

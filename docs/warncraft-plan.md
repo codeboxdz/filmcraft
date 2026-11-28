@@ -172,6 +172,8 @@ used only when review files are read or written.
   do everything it does (rule 14).
 - W4: suggestion data is the real cut's (3 audio hit groups, 6 visual hit groups in S01E04), read through
   `afif-library` with restricted text masked. No dummy data.
+- W6 (WC2): `review.makeAnnotation` / `review.annotations` are engine commands; short hit categories
+  resolve to spec slugs in the engine, and the panel only shows what the store wrote (section 13).
 - W5 (WC1): a Review row seeks by **frame number** at the sequence rate, with the frame chosen by
   `afif_time::Fps::ms_to_frame` (nearest frame, half up). It does not send milliseconds as ticks:
   FilmCraft's `set_playhead` floors a tick to the frame boundary, so half the cut's millisecond
@@ -221,3 +223,30 @@ subject starts with a task id (e.g. `WC2: ...`). Say what ran and what did not.
 - Remaining: the direct control-channel `engine.execute playhead.set` still does not park playback
   (`playhead.set` is not in `menus::parks_playhead`); the panel parks it itself. Keep this as an
   open point for Step 2 rather than widening WC1.
+
+## 13. WC2: first annotation (2026-11-28)
+
+Decision W6: `review.makeAnnotation` and `review.annotations` are engine commands; the panel only
+sends the hit's already-masked summary (span, category, tier, count, `hit:` ref), and the engine
+resolves the short pipeline category to a full spec slug with `afif_taxonomy::slug_for_hit_category`.
+The store is `afif-review` (L2), moved in with `afif-model` (L1) and `afif-taxonomy` (L0).
+
+- **Verified live**: on a scratch copy of S01E04 under `plan/click-check/cut/` (the real cut under
+  `Documents/test-vision` was never written), selecting `Hits 0` and pressing "Make annotation"
+  wrote one annotation to `review/annotations.json`: span `[825170, 827410]`, topic
+  `language.profanity` tier 1 count 2, evidence `hit:hit_288dc9c1`, state `draft`, description from
+  the topic label, modality `audio`. The 5 annotations already in Warnwatch's fixture were unchanged
+  byte-for-byte. The panel draws them newest-first; `ui.elements` listed all 6 `review.annotation.*`
+  ids and the screenshot was read (`plan/click-check/annotation.png`).
+- **Verified by test**: `cargo fmt --check`; `cargo clippy` for `afif-model`, `afif-taxonomy`,
+  `afif-review`, `filmcraft-engine`, `filmcraft-ui-egui` with `-D warnings`; `cargo xtask layers`;
+  tests for the five `afif-*` crates and `filmcraft-engine`. The new engine test copies the real
+  Warnwatch annotation fixture, makes an annotation through the command, and asserts that no file
+  outside `review/` changed and the old annotations are untouched.
+- **Written, not run**: `cargo xtask ci` / `assets` / `wasm`; undo/redo, validator and
+  `classification.json` (next step); smoothness. No AccessKit tree tool in the control protocol.
+- Open: `afif-review` prefills **both** EN and FR descriptions, while Warnwatch's F5 rule fills only
+  the cut's locale. The file shape is compatible and both fit 140 chars, but the Translate queue
+  would see no pending locale; fix before the validator step. Visual rows have no tier, so "Make
+  annotation" is disabled there until a tier rule is chosen. Ctrl+Z focus is deferred to the next
+  step, as agreed.

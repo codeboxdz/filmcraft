@@ -4285,6 +4285,17 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::media_browser::commands());
     v.extend(crate::paste_media::commands());
     v.extend(crate::script_commands::commands());
+    // The Review panel's write and read actions (W3: panels only change state through commands).
+    v.push(query!("review.annotations", "Review annotations", r#"{"cutDir":path}"#, crate::review::annotations));
+    v.push(cmd!(
+        "review.makeAnnotation",
+        "Make annotation",
+        [],
+        None,
+        r#"{"cutDir":path,"hitRef":str,"startMs":i64,"endMs":i64,"topic":str,"tier":1|2|3|4,"count":u32?,"locale":str?}"#,
+        always,
+        crate::review::make_annotation
+    ));
     // Edit ▸ Label ▸ <colour>, Paste Attributes, subclips, Video / Audio Options, Replace With Clip…
     // and their menu order
     crate::clip_ops::apply_layout(&mut v);

@@ -11,7 +11,7 @@ use afif_library::{CutDetail, DerivedState, Event, HitGroup, load_cut_detail};
 use egui::{Align2, Color32, Rect, Sense, vec2};
 use filmcraft_time::FrameRate;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::FilmcraftApp;
 
@@ -42,12 +42,20 @@ pub struct State {
     #[serde(skip)]
     pub selected: Option<usize>,
     #[serde(skip)]
+    pub annotations: Vec<Value>,
+    #[serde(skip)]
     pub message: String,
 }
 
-/// One line of the list, whatever layer it came from.
+/// One line of the list, whatever layer it came from. A hit row carries the unmasked-to-the-UI
+/// fields an annotation needs; the restricted text is already masked before it reaches here.
 struct Row {
     start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    hit_ref: Option<String>,
+    topic: Option<String>,
+    tier: Option<u8>,
+    count: Option<u32>,
     color: Color32,
     title: String,
     detail: String,
@@ -75,6 +83,7 @@ fn poll(app: &mut FilmcraftApp, state: &mut State, ctx: &egui::Context) {
             state.message.clear();
             state.detail = Some(Arc::clone(&detail));
             state.selected = None;
+            refresh_annotations(app, state);
             open_video(app, state, &detail);
         }
         Some(Err(e)) => {
@@ -125,6 +134,48 @@ fn open_video(app: &mut FilmcraftApp, state: &mut State, detail: &CutDetail) {
     };
     if let Err(e) = app.session.execute("file.newSequence", json!({"name": detail.summary.id, "fromItem": item})) {
         state.message = format!("The sequence could not be created: {e}");
+    }
+}
+
+/// Read the cut's annotation list through the command, so the CLI and control channel see the same
+/// file as the panel.
+fn refresh_annotations(app: &mut FilmcraftApp, state: &mut State) {
+    match app.session.execute("review.annotations", json!({"cutDir": state.cut_path.trim()})) {
+        Ok(v) => state.annotations = v.get("annotations").and_then(Value::as_array).cloned().unwrap_or_default(),
+        Err(e) => state.message = e.to_string(),
+    }
+}
+
+/// Create one annotation from the selected hit row. The row's text is already masked; only its
+/// span, topic, tier and durable hit ref cross into the command.
+fn make_annotation(app: &mut FilmcraftApp, state: &mut State, row: &Row) {
+    let (Some(hit_ref), Some((start, end)), Some(topic), Some(tier)) = (row.hit_ref.as_deref(), row.start_ms.zip(row.end_ms), row.topic.as_deref(), row.tier)
+    else {
+        return;
+    };
+    let locale = state.detail.as_ref().and_then(|d| d.summary.language.as_deref()).unwrap_or("en");
+    let mut params = json!({
+        "cutDir": state.cut_path.trim(),
+        "hitRef": hit_ref,
+        "startMs": start,
+        "endMs": end,
+        "topic": topic,
+        "tier": tier,
+        "locale": locale,
+    });
+    if let Some(count) = row.count {
+        params["count"] = json!(count);
+    }
+    match app.session.execute("review.makeAnnotation", params) {
+        Ok(v) => {
+            state.message = v
+                .get("annotation")
+                .and_then(|a| a.get("id"))
+                .and_then(Value::as_str)
+                .map_or_else(|| tl!("Annotation created.").to_string(), |id| tlf!("Annotation {id} created.", id = id));
+            refresh_annotations(app, state);
+        }
+        Err(e) => state.message = e.to_string(),
     }
 }
 
@@ -192,7 +243,43 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     }
     tab_bar(app, ui, state, &detail);
     let rows = rows(&detail, state.tab);
+    make_button(app, ui, state, &rows);
     list(app, ui, state, &rows);
+    annotation_list(app, ui, state);
+}
+
+/// The smallest way to create an annotation: select a hit row, then press this button.
+fn make_button(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Row]) {
+    let can = state
+        .selected
+        .is_some_and(|i| rows.get(i).is_some_and(|r| r.hit_ref.is_some() && r.start_ms.zip(r.end_ms).is_some() && r.topic.is_some() && r.tier.is_some()));
+    let label = tl!("Make annotation");
+    let r = ui.add_enabled(can, egui::Button::new(label));
+    app.auto.add_response("review.makeAnnotation", &r, label);
+    if r.clicked()
+        && let Some(row) = state.selected.and_then(|i| rows.get(i))
+    {
+        make_annotation(app, state, row);
+    }
+}
+
+/// The annotations already in the cut's Warnwatch file, drawn under the suggestion list.
+fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &State) {
+    let t = app.tokens;
+    ui.separator();
+    ui.label(tlf!("Annotations ({n})", n = state.annotations.len()));
+    // Newest first: the annotation just made is visible without scrolling.
+    for a in state.annotations.iter().rev() {
+        let id = a.get("id").and_then(Value::as_str).unwrap_or("?");
+        let slug = a.get("topic").and_then(|v| v.get("slug")).and_then(Value::as_str).unwrap_or("?");
+        let status = a.get("state").and_then(Value::as_str).unwrap_or("?");
+        let span = a.get("span_ms").and_then(Value::as_array);
+        let start = span.and_then(|s| s.first()).and_then(Value::as_i64);
+        let end = span.and_then(|s| s.get(1)).and_then(Value::as_i64);
+        let text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
+        let r = ui.label(egui::RichText::new(text).color(t.text));
+        app.auto.add_response(&format!("review.annotation.{id}"), &r, slug);
+    }
 }
 
 fn tab_bar(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, detail: &CutDetail) {
@@ -220,7 +307,9 @@ fn list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Ro
     }
     let t = app.tokens;
     let tab = state.tab;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+    // Keep the list bounded so the annotations below it stay visible in a docked panel.
+    let height = (rows.len().min(8) as f32 * ROW_HEIGHT).max(ROW_HEIGHT) + 4.0;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(height).show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
         for index in range {
             let Some(row) = rows.get(index) else { continue };
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
@@ -276,6 +365,12 @@ fn event_row(e: &Event) -> Row {
     let severity = e.severity.map_or_else(String::new, |s| format!(" · severity {s}"));
     Row {
         start_ms: e.start_ms,
+        end_ms: e.end_ms,
+        // Events are a summary layer: evidence links hit groups, never events.
+        hit_ref: None,
+        topic: e.topic.clone(),
+        tier: e.severity,
+        count: e.count,
         color: tier_color(e.severity),
         title: format!("{topic}{severity}"),
         detail: format!("{}  {}", span_text(e.start_ms, e.end_ms), e.description.as_deref().unwrap_or_default()),
@@ -290,6 +385,11 @@ fn hit_row(g: &HitGroup) -> Row {
     let text = g.text.values().next().map_or("", String::as_str);
     Row {
         start_ms: g.start_ms,
+        end_ms: g.end_ms,
+        hit_ref: g.id.clone(),
+        topic: g.category.clone(),
+        tier: g.tier,
+        count: g.count,
         color: tier_color(g.tier),
         title: format!("{category}{tier}{status}"),
         detail: format!("{}  {text}", span_text(g.start_ms, g.end_ms)),
@@ -302,6 +402,11 @@ fn visual_row(g: &HitGroup) -> Row {
     let label = g.label.as_deref().unwrap_or_default();
     Row {
         start_ms: g.start_ms,
+        end_ms: g.end_ms,
+        hit_ref: g.id.clone(),
+        topic: g.category.clone(),
+        tier: None,
+        count: None,
         color: Color32::from_rgb(110, 140, 200),
         title: format!("{category}{score}"),
         detail: format!("{}  {label}", span_text(g.start_ms, g.end_ms)),
