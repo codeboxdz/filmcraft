@@ -4287,6 +4287,16 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::script_commands::commands());
     // The Review panel's write and read actions (W3: panels only change state through commands).
     v.push(query!("review.annotations", "Review annotations", r#"{"cutDir":path}"#, crate::review::annotations));
+    v.push(cmd!("review.setSpan", "Retime Annotation", [], None, r#"{"cutDir":path,"id":str,"start_ms":i64,"end_ms":i64}"#, always, crate::review::set_span));
+    v.push(cmd!(
+        "review.nudgeSpan",
+        "Nudge Annotation Edge",
+        [],
+        None,
+        r#"{"cutDir":path,"id":str,"edge":"start|end|both","frames":i64}"#,
+        always,
+        crate::review::nudge_span
+    ));
     v.push(cmd!("review.undo", "Undo Annotation", [], None, r#"{"cutDir":path}"#, always, crate::review::undo));
     v.push(cmd!("review.redo", "Redo Annotation", [], None, r#"{"cutDir":path}"#, always, crate::review::redo));
     v.push(cmd!(

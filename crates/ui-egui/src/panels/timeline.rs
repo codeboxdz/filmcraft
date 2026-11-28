@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use egui::{Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use filmcraft_engine::sequence_tools::{DuplicateFrames, duplicate_frames};
@@ -100,6 +101,12 @@ pub struct TlState {
     pub layout: Option<Layout>,
     /// The annotation-lane band drawn this frame; a wheel over it scrolls lanes, not tracks.
     pub review_band: Option<Rect>,
+    /// A retime drag in progress. The preview is never written until the pointer is released.
+    pub(crate) review_drag: Option<timeline_review::ReviewDrag>,
+    /// x of the snap indicator while a retime is snapping to the playhead or a neighbour.
+    pub review_snap_x: Option<f32>,
+    /// Exponentially smoothed cost of the review lane paint + layout, in ms per frame.
+    pub review_lane_ms: f64,
     /// Snap indicator x (screen) this frame.
     snap_x: Option<f32>,
     pub peaks: Arc<Mutex<HashMap<PeakKey, Arc<Vec<(f32, f32)>>>>>,
@@ -387,7 +394,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 
     // ---- clips
     draw_clips(app, &ctx, &painter, seq, seq_id, &rows, &layout, content, vclip, aclip, rate, t);
-    // Read-only annotation lanes, in the band above the tracks.
+    // Read-only annotation lanes, in the band above the tracks. Timed separately from the vsync-
+    // bound frame rate so the cost of the lanes can be measured.
+    let lane_start = Instant::now();
     timeline_review::paint(app, &painter, &layout, band, t);
 
     // An existing clip dragged past the outer row previews its new destination (#1187).
@@ -449,6 +458,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         // the line would move in uneven pixel steps and part from its head
         painter.add(egui::Shape::line(vec![pos2(px, tip), pos2(px, content.max.y)], Stroke::new(1.0, t.playhead)));
     }
+    // annotation retime snap indicator: the playhead or a neighbouring edge the drag locked to.
+    if let (Some(sx), Some(lane_band)) = (app.tl.review_snap_x, app.tl.review_band) {
+        painter.line_segment([pos2(sx, lane_band.min.y), pos2(sx, lane_band.max.y)], Stroke::new(2.0, t.accent));
+    }
     // snap indicator
     if let Some(sx) = app.tl.snap_x.take() {
         painter.line_segment([pos2(sx, ruler.max.y), pos2(sx, content.max.y)], Stroke::new(1.0, Color32::from_rgb(250, 250, 250)));
@@ -489,6 +502,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     interact(app, ui, seq, &layout, rect);
     // Registered after the Timeline's full-area interaction so a span wins a click at its point.
     timeline_review::interact(app, ui, &layout, band);
+    timeline_review::keyboard(app, &ctx);
+    let lane_ms = lane_start.elapsed().as_secs_f64() * 1000.0;
+    let ema = app.tl.review_lane_ms;
+    app.tl.review_lane_ms = if ema == 0.0 { lane_ms } else { ema * 0.9 + lane_ms * 0.1 };
     super::timeline_volume::interact(app, ui, seq, &layout, aclip);
     // track keyframes (drawn and edited on top of the clips)
     super::timeline_automation::show(app, ui, seq, &layout, aclip);

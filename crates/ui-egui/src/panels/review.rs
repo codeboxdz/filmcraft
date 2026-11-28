@@ -47,6 +47,9 @@ pub struct State {
     pub selected_annotation: Option<String>,
     #[serde(default)]
     pub selected_hit: Option<String>,
+    /// Which edge a retime handle last focused; keyboard nudge uses it.
+    #[serde(default)]
+    pub selected_edge: Option<String>,
     /// Synthetic hit copies for the load check only. Never written to disk or shown as data.
     #[serde(skip)]
     pub debug_hits: Vec<Value>,
@@ -329,6 +332,20 @@ fn make_button(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, row
     });
 }
 
+/// Does this annotation's hit evidence come from a segment / timing-untrusted machine span? Those
+/// spans were never safe to mute, so the editing surface must say so.
+fn untrusted_evidence(state: &State, a: &Value) -> bool {
+    let Some(refs) = a.get("evidence").and_then(Value::as_array) else { return false };
+    let Some(detail) = state.detail.as_ref() else { return false };
+    [&detail.hits, &detail.visual_hits].iter().filter_map(|l| l.as_ref()).any(|layer| {
+        layer.groups.iter().any(|g| {
+            let Some(id) = g.id.as_deref() else { return false };
+            refs.iter().filter_map(Value::as_str).any(|r| r.strip_prefix("hit:").unwrap_or(r) == id)
+                && (g.timing.as_deref() == Some("segment") || g.timing_untrusted)
+        })
+    })
+}
+
 /// The annotations already in the cut's Warnwatch file, drawn under the suggestion list.
 fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     let t = app.tokens;
@@ -342,7 +359,10 @@ fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
         let span = a.get("span_ms").and_then(Value::as_array);
         let start = span.and_then(|s| s.first()).and_then(Value::as_i64);
         let end = span.and_then(|s| s.get(1)).and_then(Value::as_i64);
-        let text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
+        let mut text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
+        if untrusted_evidence(state, a) {
+            text.push_str(tl!(" · segment timing (not mute-safe)"));
+        }
         let selected = state.selected_annotation.as_deref() == Some(id);
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
         if selected || response.hovered() {

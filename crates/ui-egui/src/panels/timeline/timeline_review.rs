@@ -34,6 +34,71 @@ pub(crate) fn band_height(app: &FilmcraftApp) -> f32 {
     HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H)
 }
 
+/// Which end of an annotation span a drag is moving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Start,
+    End,
+}
+
+impl Edge {
+    fn as_str(self) -> &'static str {
+        match self {
+            Edge::Start => "start",
+            Edge::End => "end",
+        }
+    }
+}
+
+/// A retime drag in progress. `preview` is only drawn; `original` is restored on Escape.
+#[derive(Clone, Debug)]
+pub(crate) struct ReviewDrag {
+    pub(crate) id: String,
+    pub(crate) edge: Edge,
+    pub(crate) original: [i64; 2],
+    pub(crate) preview: [i64; 2],
+    pub(crate) grab_ms: i64,
+    pub(crate) cancelled: bool,
+}
+
+/// Snap a millisecond edge to the frame grid, then to the playhead or a neighbouring annotation
+/// edge when one is within a few pixels. Shift disables the non-grid candidates. All annotation
+/// lanes are searched, not just the one being edited: a scene can be cut against any topic.
+fn snap_edge(app: &FilmcraftApp, layout: &Layout, ms: i64, ignore_id: &str, no_candidates: bool) -> (i64, Option<i64>) {
+    let rate = app.session.sequence_rate();
+    let Some(fps) = afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0)) else {
+        return (ms, None);
+    };
+    let grid = |v: i64| fps.frame_to_ms(fps.ms_to_frame(v));
+    let snapped = grid(ms);
+    if no_candidates || layout.pps <= 0.0 {
+        return (snapped, None);
+    }
+    let tolerance_ms = (8_000.0 / layout.pps).max(1.0);
+    let playhead = (app.session.playhead().seconds() * 1000.0) as i64;
+    let mut candidates = vec![playhead];
+    for a in &app.ui.review_panel.annotations {
+        let id = a.get("id").and_then(Value::as_str).unwrap_or("");
+        if id == ignore_id {
+            continue;
+        }
+        if let Some(span) = a.get("span_ms").and_then(Value::as_array) {
+            for v in span.iter().take(2).filter_map(Value::as_i64) {
+                candidates.push(v);
+            }
+        }
+    }
+    let mut best: Option<(i64, i64)> = None;
+    for c in candidates {
+        let c = grid(c);
+        let d = (snapped - c).abs();
+        if d as f64 <= tolerance_ms && best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, c));
+        }
+    }
+    best.map_or((snapped, None), |(_, c)| (c, Some(c)))
+}
+
 /// One machine hit, from `afif-library` (already masked) or from a clearly labelled synthetic load
 /// test. Never carries matched text into the UI.
 #[derive(Clone, Default, Deserialize)]
@@ -235,7 +300,14 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
         );
 
         for span in &lane.items {
-            let Some(rect) = span_rect(layout, y, lane, span, 4.0) else { continue };
+            let preview = app.tl.review_drag.as_ref().filter(|d| d.id == span.id).map(|d| Span {
+                id: span.id.clone(),
+                slug: span.slug.clone(),
+                start_ms: d.preview[0],
+                end_ms: d.preview[1],
+            });
+            let shown = preview.as_ref().unwrap_or(span);
+            let Some(rect) = span_rect(layout, y, lane, shown, 4.0) else { continue };
             let state = states.iter().find(|(id, _)| id == &span.id).map(|(_, s)| s.as_str()).unwrap_or("draft");
             let color = state_color(state, t);
             let is_selected = selected.as_deref() == Some(span.id.as_str());
@@ -312,6 +384,13 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
     }
     let hit_band = Rect::from_min_max(whole.min, pos2(whole.max.x, whole.min.y + HIT_LANE_H));
     let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), whole.max);
+    if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+        && let Some(drag) = app.tl.review_drag.as_mut()
+    {
+        drag.cancelled = true;
+        drag.preview = drag.original;
+        app.tl.review_snap_x = None;
+    }
     for hit in hit_spans(app) {
         let Some(rect) = hit_rect(app, layout, hit_band.min.y, &hit, 0.0) else { continue };
         let id = format!("timeline.hits.span.{id}", id = hit.id);
@@ -345,7 +424,91 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
                 app.ui.review_panel.selected_annotation = Some(span.id.clone());
                 crate::panels::review::seek_ms(app, span.start_ms);
             }
+
+            // Two narrow handles sit inside the span's own rect, so they cannot steal a click
+            // from a neighbour. They are registered after the body and win their own point.
+            let handle_w = (rect.width() / 3.0).clamp(2.0, 5.0);
+            for (edge, hrect) in [
+                (Edge::Start, Rect::from_min_max(rect.min, pos2(rect.min.x + handle_w, rect.max.y))),
+                (Edge::End, Rect::from_min_max(pos2(rect.max.x - handle_w, rect.min.y), rect.max)),
+            ] {
+                let hid = format!("{id}.{}", edge.as_str());
+                let h = ui.interact(hrect, egui::Id::unique(&hid), Sense::click_and_drag());
+                app.auto.add_response(&hid, &h, &format!("{label} {} handle", edge.as_str()));
+                if h.clicked() || h.drag_started() {
+                    app.ui.review_panel.selected_annotation = Some(span.id.clone());
+                    app.ui.review_panel.selected_edge = Some(edge.as_str().to_string());
+                    h.request_focus();
+                }
+                if h.drag_started() {
+                    let pointer_ms = (layout.tick_at(ui.ctx().pointer_hover_pos().map_or(rect.center().x, |p| p.x)).seconds() * 1000.0) as i64;
+                    let edge_ms = if edge == Edge::Start { span.start_ms } else { span.end_ms };
+                    app.tl.review_drag = Some(ReviewDrag {
+                        id: span.id.clone(),
+                        edge,
+                        original: [span.start_ms, span.end_ms],
+                        preview: [span.start_ms, span.end_ms],
+                        grab_ms: edge_ms.saturating_sub(pointer_ms),
+                        cancelled: false,
+                    });
+                }
+                if h.dragged() {
+                    let pointer_ms = (layout.tick_at(ui.ctx().pointer_hover_pos().map_or(rect.center().x, |p| p.x)).seconds() * 1000.0) as i64;
+                    let no_candidates = ui.ctx().input(|i| i.modifiers.shift);
+                    let raw = app.tl.review_drag.as_ref().map_or(pointer_ms, |d| pointer_ms.saturating_add(d.grab_ms));
+                    let (ms, snap) = snap_edge(app, layout, raw, &span.id, no_candidates);
+                    app.tl.review_snap_x = snap.map(|s| layout.x_of(filmcraft_time::Tick::from_seconds_f64(s as f64 / 1000.0)));
+                    if let Some(drag) = app.tl.review_drag.as_mut() {
+                        let [start, end] = drag.original;
+                        drag.preview = if drag.edge == Edge::Start { [ms.min(end - 1), end] } else { [start, ms.max(start + 1)] };
+                    }
+                }
+                let stopped = h.drag_stopped();
+                if stopped && let Some(drag) = app.tl.review_drag.take() {
+                    app.tl.review_snap_x = None;
+                    if !drag.cancelled {
+                        let [start, end] = drag.preview;
+                        let cut_dir = app.ui.review_panel.cut_path.trim().to_string();
+                        let result =
+                            app.session.execute("review.setSpan", serde_json::json!({"cutDir": cut_dir, "id": drag.id, "start_ms": start, "end_ms": end}));
+                        match result {
+                            Ok(_) => {
+                                let mut review = std::mem::take(&mut app.ui.review_panel);
+                                crate::panels::review::refresh_annotations(app, &mut review);
+                                app.ui.review_panel = review;
+                            }
+                            Err(e) => app.ui.status = e.to_string(),
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+/// Keyboard retime. `[` / `]` move the focused edge one frame; Shift makes it ten. These keys have
+/// no FilmCraft command binding, so this stays local to the selected annotation instead of adding a
+/// global shortcut.
+pub(crate) fn keyboard(app: &mut FilmcraftApp, ctx: &egui::Context) {
+    if ctx.text_edit_focused() {
+        return;
+    }
+    let Some(id) = app.ui.review_panel.selected_annotation.clone() else { return };
+    let edge = app.ui.review_panel.selected_edge.clone().unwrap_or_else(|| "end".to_string());
+    let (back, forward, large) = ctx.input(|i| (i.key_pressed(egui::Key::OpenBracket), i.key_pressed(egui::Key::CloseBracket), i.modifiers.shift));
+    if !back && !forward {
+        return;
+    }
+    let frames = if large { 10 } else { 1 };
+    let frames = if back { -frames } else { frames };
+    let cut_dir = app.ui.review_panel.cut_path.trim().to_string();
+    let result = app.session.execute("review.nudgeSpan", serde_json::json!({"cutDir": cut_dir, "id": id, "edge": edge, "frames": frames}));
+    if result.is_ok() {
+        let mut review = std::mem::take(&mut app.ui.review_panel);
+        crate::panels::review::refresh_annotations(app, &mut review);
+        app.ui.review_panel = review;
+    } else if let Err(e) = result {
+        app.ui.status = e.to_string();
     }
 }
 

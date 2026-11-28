@@ -178,6 +178,17 @@ used only when review files are read or written.
   `sensory.loud_noise`, `sensory.motion`, `sensory.gross_out`. This is **not** a lane bug: the lane
   renderer adds every row of `topics()` (43), not just `v1` (34). A test now pins the 43/34/9 split
   and asserts those nine slugs still have lanes.
+- W13 (WC6): keyboard retime uses `[` (back) and `]` (forward), one frame each, ten with Shift.
+  These keys have no FilmCraft command binding, so no global shortcut was added. A handle click calls
+  `request_focus()` on the handle widget; the focused widget id is visible in `ui.inspect`.
+- W12 (WC6): snapping candidates are the frame grid, the playhead, and **all** annotation lanes'
+  edges (not only the edited lane) — a moment can be cut against any topic. Within 8 px the nearest
+  candidate wins, grid as tie-break. Holding **Shift** disables the playhead/neighbour candidates
+  and leaves only the frame grid.
+- W11 (WC6): an inverted, zero-length or shorter-than-one-frame span is **refused**, not swapped —
+  the evidence hit decides the correct direction (Warnwatch todo 21). Negative, non-finite, huge and
+  out-of-range values are refused by the command before any write; spans are clamped to the imported
+  cut's duration when a sequence is open.
 - W10 (WC5): the hits lane is coloured by **tier** (1 `render_green`, 2 `render_yellow`,
   3 `danger`, 4 `playhead`, all theme tokens). `segment` / `timing_untrusted` spans are outlined and
   hatched instead of solid, so they cannot be mistaken for mute-safe word/cue spans. A hit with a
@@ -351,3 +362,28 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
 - Next slices, in this order: (1) drag handles on annotation spans through a registered command,
   with snapping to the frame grid, the playhead and neighbouring spans; (2) waveform from
   `peaks.json`; (3) shots lane.
+
+## 17. WC6: retime annotations (2026-11-28)
+
+- Commands: `review.setSpan {cutDir,id,start_ms,end_ms}` and
+  `review.nudgeSpan {cutDir,id,edge,frames}`. Both go through `afif-review`'s `update` (one Warnwatch
+  `update` history line with before/after), so undo and redo are one step. Warnwatch's
+  `annotation_put` update path and todos 12 / 14 / 21 were read first.
+- **Verified by test** (real fixture annotations): valid retime snaps both ends to the frame grid;
+  inverted, zero-length, negative and >24 h spans are refused with no write; undo/redo work after a
+  reload from disk; a nudge is one undo step; untouched annotations stay identical.
+- **Verified live** (scratch cut only): dragging an out handle moved the span end from 826576 ms to
+  839714 ms = frame 20133, exactly on the frame grid; Shift (properly sent) kept only grid snapping.
+  Undo restored the original, redo restored the retime. Clicking the handle moved real focus
+  (`ui.inspect.keyboardFocus`: active, label "Profanity end handle"); `]` moved the focused edge one
+  frame (839756) and `Shift+]` ten frames (840173). `ui.elements` listed `…span.<id>.start/.end`
+  ids, and the screenshot was read (`retime.png`). A drag with snapping on earlier landed exactly on
+  the playhead's 842300 ms, confirming todo 12's rule.
+- **Lane cost per frame (not vsync fps)**: real hits `perf.stats.ui.reviewLaneMs` 0.4088 ms; the
+  labelled synthetic load test (999 spans, 51 drawn) 2.9808 ms; fps stayed about 60 in both.
+- **Written, not run**: Escape-cancel and preview-only-without-write are implemented (the write is
+  only on `drag_stopped`, Escape sets `cancelled`) but the control channel cannot hold a pointer
+  down across a separate key request, so they were not driven live. `cargo xtask ci` / `assets` /
+  `wasm` not run; no physical input. Real cut untouched, `fixtures/` still uncommitted.
+- Next slices, in this order: (1) waveform from `peaks.json`; (2) shots lane. The drag handles from
+  the earlier ordering are done in this step.

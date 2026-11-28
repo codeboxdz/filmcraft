@@ -21,6 +21,7 @@ neural-voices = ["filmcraft-tts/kokoro", "speech-download"]
 [dependencies]
 afif-model = { path = "../afif-model" }
 afif-review = { path = "../afif-review" }
+afif-time = { path = "../afif-time" }
 afif-taxonomy = { path = "../afif-taxonomy" }
 filmcraft-time = { workspace = true }
 filmcraft-geom = { workspace = true }

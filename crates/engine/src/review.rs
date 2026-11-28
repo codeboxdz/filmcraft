@@ -51,6 +51,102 @@ pub(crate) fn redo(_s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"redone": out.redone_undo, "redoRef": out.redo_ref}))
 }
 
+fn ms_param(p: &Value, key: &str) -> crate::Result<i64> {
+    let cmd = "review.setSpan";
+    let Some(v) = p.get(key) else { return Err(bad(cmd, format!("need {key}: an integer number of milliseconds"))) };
+    if v.as_f64().is_none_or(|f| !f.is_finite()) || !v.is_i64() {
+        return Err(bad(cmd, format!("{key} must be a finite integer, not {v}")));
+    }
+    let Some(ms) = v.as_i64() else { return Err(bad(cmd, format!("{key} is out of range"))) };
+    if ms < 0 {
+        return Err(bad(cmd, format!("{key} must not be negative")));
+    }
+    Ok(ms)
+}
+
+/// Validate and snap a span at the WC1 frame boundary. W11: an inverted or shorter-than-one-frame
+/// span is **refused**, not silently swapped — the evidence hit decides which way it should go.
+fn snapped_span(s: &Session, start_ms: i64, end_ms: i64) -> crate::Result<[i64; 2]> {
+    const CMD: &str = "review.setSpan";
+    if end_ms.saturating_sub(start_ms) > 86_400_000 {
+        return Err(bad(CMD, "span is longer than 24 hours"));
+    }
+    let rate = s.sequence_rate();
+    let Some(fps) = afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0)) else {
+        return Err(bad(CMD, "the sequence has no valid frame rate"));
+    };
+    let start_frame = fps.ms_to_frame(start_ms);
+    let end_frame = fps.ms_to_frame(end_ms);
+    if end_frame <= start_frame {
+        return Err(bad(CMD, format!("span [{start_ms}, {end_ms}] must be at least one frame long and start before end")));
+    }
+    let mut end = fps.frame_to_ms(end_frame);
+    if let Some(seq) = s.active_sequence() {
+        let secs = seq.duration().seconds();
+        let duration_ms = if secs.is_finite() && secs >= 0.0 { (secs * 1000.0) as i64 } else { i64::MAX };
+        if duration_ms > 0 && end > duration_ms {
+            end = fps.frame_to_ms(fps.ms_to_frame(duration_ms));
+        }
+    }
+    if fps.ms_to_frame(end) <= start_frame {
+        return Err(bad(CMD, "span would end before the sequence does"));
+    }
+    Ok([fps.frame_to_ms(start_frame), end])
+}
+
+fn set_span_impl(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.setSpan";
+    let cut = cut_dir(p)?;
+    let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Err(bad(CMD, "need id: the annotation to retime"));
+    };
+    let start = ms_param(p, "start_ms")?;
+    let end = ms_param(p, "end_ms")?;
+    let span = snapped_span(s, start, end)?;
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let patch = AnnotationPatch { span_ms: Some(span), ..AnnotationPatch::default() };
+    let outcome = store.update(id, &patch, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let Some(after) = outcome.after else { return Err(bad(CMD, "the annotation was not updated")) };
+    let annotation = serde_json::to_value(after).map_err(|e| bad(CMD, e.to_string()))?;
+    Ok(json!({"annotation": annotation}))
+}
+
+/// One registered write for a retime: validates, snaps, stores and appends one history line.
+pub(crate) fn set_span(s: &mut Session, p: &Value) -> Result<Value> {
+    set_span_impl(s, p)
+}
+
+/// Move one edge (or both) by whole frames, then go through the same one-step write.
+pub(crate) fn nudge_span(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.nudgeSpan";
+    let cut = cut_dir(p)?;
+    let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Err(bad(CMD, "need id: the annotation to nudge"));
+    };
+    let edge = p.get("edge").and_then(Value::as_str).unwrap_or("both");
+    if !matches!(edge, "start" | "end" | "both") {
+        return Err(bad(CMD, "edge must be start, end or both"));
+    }
+    let Some(frames) = p.get("frames").and_then(Value::as_i64) else { return Err(bad(CMD, "need frames: a whole number of frames")) };
+    let now = now_ms();
+    let store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let Some(ann) = store.get(id) else { return Err(bad(CMD, format!("annotation {id:?} not found"))) };
+    let rate = s.sequence_rate();
+    let Some(fps) = afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0)) else {
+        return Err(bad(CMD, "the sequence has no valid frame rate"));
+    };
+    let frame_ms = fps.frame_to_ms(1).saturating_sub(fps.frame_to_ms(0));
+    let delta = frames.saturating_mul(frame_ms);
+    let [start, end] = ann.span_ms;
+    let (start, end) = match edge {
+        "start" => (start.saturating_add(delta), end),
+        "end" => (start, end.saturating_add(delta)),
+        _ => (start.saturating_add(delta), end.saturating_add(delta)),
+    };
+    set_span_impl(s, &json!({"cutDir": cut.to_string_lossy(), "id": id, "start_ms": start, "end_ms": end}))
+}
+
 /// Create one annotation from a review-list hit. One topic, the hit's span, and a `hit:` evidence
 /// ref that survives pipeline re-runs (the pipeline's carry-over id is never re-minted).
 pub(crate) fn make_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
@@ -123,7 +219,7 @@ mod tests {
     use afif_model::annotations::AnnotationsFile;
     use serde_json::{Value, json};
 
-    use super::{annotations, make_annotation, redo, undo};
+    use super::{annotations, make_annotation, nudge_span, redo, set_span, undo};
     use crate::Session;
 
     fn copy_dir(src: &Path, dst: &Path) {
@@ -234,6 +330,65 @@ mod tests {
         assert_eq!(result["annotation"]["topic"]["slug"], "substances.smoking_vaping");
         assert_eq!(result["annotation"]["topic"]["tier"], 2);
         assert_eq!(result["annotation"]["evidence"][0], "hit:vhit_633e1a8201e1");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn set_span_validates_snaps_and_keeps_one_undo_step() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-retime-{nanos}"));
+        let cut = root.join("cut");
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &cut);
+        let ann_path = cut.join("review/annotations.json");
+        let before: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        let target = before.annotations[0].id.clone();
+        let session = &mut Session::default();
+        let params = |start: i64, end: i64| json!({"cutDir": cut.to_str().unwrap(), "id": target, "start_ms": start, "end_ms": end});
+
+        // W11: inverted, zero-length, negative and implausible spans are refused, with no write.
+        for (start, end) in [(200_000_i64, 100_000_i64), (100_000, 100_000), (-1, 100_000), (0, i64::MAX)] {
+            let err = set_span(session, &params(start, end)).unwrap_err();
+            assert!(!err.to_string().is_empty(), "the error must be actionable");
+            let now: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+            assert_eq!(now.annotations, before.annotations, "a refused retime must change nothing");
+        }
+
+        let fps = afif_time::Fps::new(24_000, 1_001).unwrap_or(afif_time::Fps::FPS_24);
+        let result = set_span(session, &params(142_090, 147_200)).unwrap();
+        let span = result["annotation"]["span_ms"].as_array().unwrap();
+        let start = span[0].as_i64().unwrap();
+        let end = span[1].as_i64().unwrap();
+        assert_eq!([start, end], [fps.frame_to_ms(fps.ms_to_frame(142_090)), fps.frame_to_ms(fps.ms_to_frame(147_200))]);
+        assert!(fps.ms_to_frame(end) > fps.ms_to_frame(start), "at least one frame");
+        let after: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        assert_eq!(after.annotations.len(), before.annotations.len());
+        for (a, b) in after.annotations.iter().zip(&before.annotations) {
+            if a.id == target {
+                assert_eq!(a.span_ms, [start, end]);
+                assert_eq!(a.topic, b.topic);
+                assert_eq!(a.evidence, b.evidence);
+            } else {
+                assert_eq!(a, b, "an annotation that was not edited must stay identical");
+            }
+        }
+
+        let history = json!({"cutDir": cut.to_str().unwrap()});
+        // A fresh session proves undo works after a reload from disk.
+        let reloaded = &mut Session::default();
+        undo(reloaded, &history).unwrap();
+        let undone: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        assert_eq!(undone.annotations[0].span_ms, before.annotations[0].span_ms);
+        redo(reloaded, &history).unwrap();
+        let redone: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        assert_eq!(redone.annotations[0].span_ms, [start, end]);
+
+        let nudged = nudge_span(reloaded, &json!({"cutDir": cut.to_str().unwrap(), "id": target, "edge": "end", "frames": 3})).unwrap();
+        let nudge_span_ms = nudged["annotation"]["span_ms"].as_array().unwrap();
+        assert_eq!(nudge_span_ms[1].as_i64().unwrap(), fps.frame_to_ms(fps.ms_to_frame(end) + 3));
+        undo(reloaded, &history).unwrap();
+        let back: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        assert_eq!(back.annotations[0].span_ms, [start, end], "a nudge is one undo step");
+
         fs::remove_dir_all(&root).unwrap();
     }
 }
