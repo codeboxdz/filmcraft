@@ -4287,6 +4287,9 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::script_commands::commands());
     // The Review panel's write and read actions (W3: panels only change state through commands).
     v.push(query!("review.annotations", "Review annotations", r#"{"cutDir":path}"#, crate::review::annotations));
+    v.push(cmd!("review.generatePeaks", "Generate Waveform", [], None, r#"{"cutDir":path}"#, always, |s, p| crate::review::peaks::generate(s, p)));
+    v.push(query!("review.peaksProgress", "Waveform progress", "{}", |s: &mut Session, _: &Value| Ok(crate::review::peaks::progress(s))));
+    v.push(cmd!("review.cancelPeaks", "Cancel Waveform", [], None, "{}", always, |s, _| Ok(crate::review::peaks::cancel(s))));
     v.push(cmd!(
         "review.updateAnnotation",
         "Edit Annotation",

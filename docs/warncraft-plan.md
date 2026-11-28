@@ -464,3 +464,35 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
   different duration from the ~3013 s cut, so it is not a substitute for real peaks.
 - `cargo xtask ci` has not been run or reported by the owner; not claimed.
 - Next slice: shots lane.
+
+## 20. WC9: peaks.json generator (2026-11-28)
+
+- **W20:** `review.generatePeaks` runs ffmpeg and ffprobe as external sidecars only. ffprobe first
+  validates the proxy (duration and an audio stream) — a truncated MP4 with no moov is refused with
+  an actionable error and no worker starts. The real ffprobe duration sets the bin count (10/s);
+  there is **no** Warnwatch-style silent 60 s fallback. ffmpeg decodes the proxy to f32le / 8 kHz /
+  mono on stdout; the worker folds each 4-byte sample into 100 ms bins as it arrives, so memory is
+  O(bins), not O(audio). `-progress pipe:2` drives progress (out_time_ms is microseconds) on a
+  separate stderr reader. Cancel and progress live on `Session.peaks_job`, not in the panel.
+  `review.peaksProgress` and `review.cancelPeaks` are registered commands. Output is atomically
+  written (temp → fsync → rename) with Warnwatch's keys `duration`, `samples`, `peaks`, rounded to
+  four decimals. A failure leaves an existing peaks.json untouched. Writes only under
+  `<cut>/review/preview/`.
+- **Verified live** (scratch copy of the proxy, real cut untouched): proxy validity checked with
+  ffprobe (duration 3013.260250 s, AAC audio). "Generate waveform" wrote 30 133 bins from 24 088 488
+  samples in **2814 ms**; bins × 100 ms = 3013.3 s, matching ffprobe within one bin (100 ms). Max
+  peak in the generated file **0.8281**; independent ffmpeg `astats` peak **−4.523 dB = 0.5941**
+  (volumedetect −4.5 dB). The difference is consistent with the 8 kHz mono resampling, not with a
+  different binning rule; both numbers are reported rather than reconciled. The waveform is drawn
+  over the full ~3013 s timeline (`peaks-full.png` read) and `reviewLaneMs` was **0.4570 ms** with
+  it. A second run through `engine.execute` took 3138 ms with the same bin count.
+- **Verified by test**: a hostile-input test refuses a missing proxy and a truncated/garbage proxy
+  with actionable errors and leaves a pre-existing peaks.json byte-identical; fmt, clippy
+  `-D warnings`, engine review tests and headless pointer tests passed. `xtask ci` not run.
+- **Written, not run**: cancel was implemented and exposed but could not be driven live — the
+  generation finished in ~3 s and the control UI was blocked by an update modal in the cancel
+  attempt. No physical keyboard. The two real-cut annotations from ~13:03 were not touched.
+- **Open question for the owner (W21, no code):** should the Review panel also offer
+  `needs_review` / `needs_changes` toggles? Warnwatch's Studio does not, so this step did not add
+  them; the states remain readable from files and settable by command.
+- Next slice: shots lane, with its own generator through the same sidecar pattern (do not start yet).

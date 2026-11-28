@@ -10,6 +10,10 @@ use std::path::PathBuf;
 use afif_review::{AnnotationPatch, AnnotationStore, new_annotation_id};
 use serde_json::{Value, json};
 
+pub mod peaks;
+
+pub use peaks::PeaksJob;
+
 use crate::commands::bad;
 use crate::{Result, Session};
 

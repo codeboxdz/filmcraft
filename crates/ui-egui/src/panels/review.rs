@@ -71,6 +71,8 @@ pub struct State {
     pub inspector_override: bool,
     #[serde(skip)]
     pub inspector_focus: bool,
+    #[serde(skip)]
+    pub peaks_last_ok: Option<bool>,
     /// Show every taxonomy topic as a lane, not just the ones with annotations.
     #[serde(default)]
     pub show_all_lanes: bool,
@@ -326,6 +328,37 @@ fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     }
     if !state.message.is_empty() {
         ui.colored_label(Color32::from_rgb(220, 150, 80), &state.message);
+    }
+    let progress = app.session.execute("review.peaksProgress", json!({})).unwrap_or(json!({"running": false}));
+    if progress.get("running").and_then(Value::as_bool) == Some(true) {
+        let pct = progress.get("pct").and_then(Value::as_f64).unwrap_or(0.0);
+        ui.label(tlf!("Generating waveform… {pct}%", pct = pct.round() as i64));
+        let cancel = ui.add(egui::Button::new(tl!("Cancel waveform")));
+        app.auto.add_response("review.cancelPeaks", &cancel, tl!("Cancel waveform"));
+        if cancel.clicked() {
+            let _ = app.session.execute("review.cancelPeaks", json!({}));
+        }
+    } else if progress.get("ok").and_then(Value::as_bool) != state.peaks_last_ok {
+        state.peaks_last_ok = progress.get("ok").and_then(Value::as_bool);
+        if state.peaks_last_ok == Some(true) {
+            let path = PathBuf::from(state.cut_path.trim());
+            if path.is_dir() {
+                state.detail = Some(Arc::new(load_cut_detail(&path)));
+            }
+        }
+        if let Some(message) = progress.get("message").and_then(Value::as_str) {
+            state.message = message.to_string();
+        }
+    }
+    if state.detail.as_ref().is_some_and(|d| d.peaks.is_none()) && progress.get("running").and_then(Value::as_bool) != Some(true) {
+        let generate = ui.add(egui::Button::new(tl!("Generate waveform")));
+        app.auto.add_response("review.generatePeaks", &generate, tl!("Generate waveform"));
+        if generate.clicked() {
+            match app.session.execute("review.generatePeaks", json!({"cutDir": state.cut_path.trim()})) {
+                Ok(_) => state.message = tl!("Generating waveform from review/preview/proxy.mp4…").to_string(),
+                Err(e) => state.message = e.to_string(),
+            }
+        }
     }
 }
 

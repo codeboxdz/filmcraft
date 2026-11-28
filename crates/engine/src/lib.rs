@@ -561,6 +561,8 @@ pub struct Session {
     pub voiceover: voiceover::VoiceOver,
     /// The last `tts.preview` result, for the host to play (Text to Speech ▸ Preview).
     pub tts_preview: Option<Arc<filmcraft_tts::Audio>>,
+    /// Waveform generation progress and cancellation, owned by the session so it survives panels.
+    pub peaks_job: review::PeaksJob,
     /// Synthesized narrations (`tts.render` fills it from a background job).
     pub tts_cache: narration::SynthCache,
     /// Dynamic (J/K/L) trimming and trim-mode loop playback in progress.
@@ -677,6 +679,7 @@ impl Session {
             mcrec: Default::default(),
             voiceover: Default::default(),
             tts_preview: None,
+            peaks_job: review::PeaksJob::default(),
             tts_cache: Default::default(),
             trim_play: Default::default(),
             shortcuts: shortcuts::Shortcuts::new(),
