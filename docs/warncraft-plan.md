@@ -172,6 +172,13 @@ used only when review files are read or written.
   do everything it does (rule 14).
 - W4: suggestion data is the real cut's (3 audio hit groups, 6 visual hit groups in S01E04), read through
   `afif-library` with restricted text masked. No dummy data.
+- W8 (WC4): annotation lanes are **(a) overlay lanes inside FilmCraft's Timeline panel**, in a band
+  reserved above the video tracks. They reuse the Timeline's `Layout` (same playhead, pps and
+  scroll), `app.tokens`, `app.auto` and the existing `review.annotations` query — no rewrite of the
+  clip widget. Option (b) would duplicate the time axis and zoom inside Review; option (c) markers
+  was already ruled out (W2). Lanes are coloured by **state** from theme tokens: `draft` → `text_dim`,
+  `needs_review` / `needs_changes` → `render_yellow`, `validated` → `render_green`, `disputed` →
+  `danger`. Lane order comes from `afif_taxonomy`'s fixed order via `afif_review::overlap::lanes_for`.
 - W7 (WC3): Ctrl+Z / Ctrl+Shift+Z follow the focused panel. With Review focused and no text field
   being edited, they call `review.undo` / `review.redo`; elsewhere they keep the project's edit undo.
 - W6 (WC2): `review.makeAnnotation` / `review.annotations` are engine commands; short hit categories
@@ -278,3 +285,30 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
   13:03 local time from the WC2 parameters. They were left untouched; all WC3 writes went to the
   scratch copy. Keyboard routing was checked through the control channel only in `--control-input-only`
   mode, i.e. synthetic keys, not a physical keyboard.
+
+## 15. WC4: annotation lanes on the Timeline, read-only (2026-11-28)
+
+- **Verified live**: on the scratch cut, two lanes (`language.profanity`, `substances.smoking_vaping`)
+  and their spans were drawn with the Timeline's own zoom/scroll; lane labels and blue draft spans
+  are visible in `plan/click-check/lanes.png`. Clicking `timeline.review.span.ann_1795695302946...`
+  selected that annotation in both lane and list and moved the playhead to frame 19788 — the
+  `ms_to_frame(825325)` result from WC1. Create / undo / redo changed the drawn span count 3 → 4 →
+  3 → 4 without reopening the cut. "All topic lanes" showed 8 lanes in the band; a wheel over the
+  band scrolled to later taxonomy lanes (`sex.kissing_romance`, `sex.innuendo`). `ui.elements`
+  listed `timeline.review.lane.*` and `timeline.review.span.*` ids.
+- **Verified by test**: `cargo fmt --check`; clippy `-D warnings` for `filmcraft-ui-egui`;
+  `cargo test -p filmcraft-ui-egui` (review tests and the new real-fixture lane-order test);
+  `cargo xtask layers`. Lane order comes from `afif_review::overlap::lanes_for`, which uses
+  `afif-taxonomy`'s fixed order; the test asserts it against real Warnwatch annotations.
+- **Written, not run**: `cargo xtask ci` / `assets` / `wasm`; smoothness with hundreds of annotations
+  was not measured (the drawn set is filtered to the visible x range, with a minimum painted width
+  and a true-width hit rect); no physical wheel/keyboard, only control-channel input.
+- Empty topics: default shows only lanes with annotations. "All topic lanes" in the Review panel
+  shows every taxonomy lane; the band is capped at 8 visible lanes and scrolls with the wheel over
+  the band, so all 34 are reachable in taxonomy order.
+- Colour choice: **state**, not tier — `draft` = `hot_text`, `needs_review` / `needs_changes` =
+  `render_yellow`, `validated` = `render_green`, `disputed` = `danger`. All are theme tokens.
+- Next slices, in the order I would do them: (1) hits lane (same read-only span machinery, from the
+  masked hit groups); (2) shots lane (scene boundaries from the real cut's frames); (3) drag handles
+  on annotation spans, writing spans through a registered command with validation; (4) waveform
+  under the lanes (peaks are already cached by the Timeline, but this needs a new lane kind).

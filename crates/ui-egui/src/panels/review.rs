@@ -43,6 +43,13 @@ pub struct State {
     pub selected: Option<usize>,
     #[serde(skip)]
     pub annotations: Vec<Value>,
+    #[serde(default)]
+    pub selected_annotation: Option<String>,
+    /// Show every taxonomy topic as a lane, not just the ones with annotations.
+    #[serde(default)]
+    pub show_all_lanes: bool,
+    #[serde(skip)]
+    pub lane_scroll: f32,
     #[serde(skip)]
     pub message: String,
 }
@@ -139,7 +146,7 @@ fn open_video(app: &mut FilmcraftApp, state: &mut State, detail: &CutDetail) {
 
 /// Read the cut's annotation list through the command, so the CLI and control channel see the same
 /// file as the panel.
-fn refresh_annotations(app: &mut FilmcraftApp, state: &mut State) {
+pub(crate) fn refresh_annotations(app: &mut FilmcraftApp, state: &mut State) {
     match app.session.execute("review.annotations", json!({"cutDir": state.cut_path.trim()})) {
         Ok(v) => state.annotations = v.get("annotations").and_then(Value::as_array).cloned().unwrap_or_default(),
         Err(e) => state.message = e.to_string(),
@@ -193,7 +200,7 @@ fn frame_for_ms(rate: FrameRate, ms: i64) -> Option<i64> {
 
 /// Moves the Program monitor's playhead. Playback stops first: left running, the playback clock
 /// would carry the playhead on from its old anchor and overwrite the seek.
-fn seek(app: &mut FilmcraftApp, ms: i64) {
+pub(crate) fn seek_ms(app: &mut FilmcraftApp, ms: i64) {
     if app.playback.playing {
         app.stop();
     }
@@ -284,7 +291,7 @@ fn make_button(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, row
 }
 
 /// The annotations already in the cut's Warnwatch file, drawn under the suggestion list.
-fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &State) {
+fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     let t = app.tokens;
     ui.separator();
     ui.label(tlf!("Annotations ({n})", n = state.annotations.len()));
@@ -297,8 +304,19 @@ fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &State) {
         let start = span.and_then(|s| s.first()).and_then(Value::as_i64);
         let end = span.and_then(|s| s.get(1)).and_then(Value::as_i64);
         let text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
-        let r = ui.label(egui::RichText::new(text).color(t.text));
-        app.auto.add_response(&format!("review.annotation.{id}"), &r, slug);
+        let selected = state.selected_annotation.as_deref() == Some(id);
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
+        if selected || response.hovered() {
+            ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
+        }
+        ui.painter().text(rect.min + vec2(4.0, 6.0), Align2::LEFT_TOP, &text, crate::theme::Tokens::ui(11.0), t.text);
+        app.auto.add_response(&format!("review.annotation.{id}"), &response, slug);
+        if response.clicked() {
+            state.selected_annotation = Some(id.to_string());
+            if let Some(ms) = start {
+                seek_ms(app, ms);
+            }
+        }
     }
 }
 
@@ -316,6 +334,13 @@ fn tab_bar(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, detail:
         app.auto.add_response("review.loadVideo", &r, "Load the preview video into a sequence");
         if r.clicked() {
             open_video(app, state, detail);
+        }
+        let label = tl!("All topic lanes");
+        let r = ui.selectable_label(state.show_all_lanes, label);
+        app.auto.add_response("review.allLanes", &r, label);
+        if r.clicked() {
+            state.show_all_lanes = !state.show_all_lanes;
+            state.lane_scroll = 0.0;
         }
     });
 }
@@ -344,8 +369,9 @@ fn list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Ro
             app.auto.add_response(&format!("review.row.{tab:?}.{index}"), &response, &row.title);
             if response.clicked() {
                 state.selected = Some(index);
+                state.selected_annotation = None;
                 if let Some(ms) = row.start_ms {
-                    seek(app, ms);
+                    seek_ms(app, ms);
                 }
             }
         }

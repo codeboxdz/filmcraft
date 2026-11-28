@@ -33,6 +33,9 @@ filmcraft-export = { workspace = true }
 filmcraft-gpu = { workspace = true }
 filmcraft-scopes = { workspace = true }
 afif-library = { path = "../afif-library" }
+afif-model = { path = "../afif-model" }
+afif-review = { path = "../afif-review" }
+afif-taxonomy = { path = "../afif-taxonomy" }
 afif-time = { path = "../afif-time" }
 egui = { workspace = true }
 egui_extras = { workspace = true }

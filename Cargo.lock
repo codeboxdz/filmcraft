@@ -3414,6 +3414,9 @@ name = "filmcraft-ui-egui"
 version = "0.20.1"
 dependencies = [
  "afif-library",
+ "afif-model",
+ "afif-review",
+ "afif-taxonomy",
  "afif-time",
  "cpu-time",
  "craft-behavior",

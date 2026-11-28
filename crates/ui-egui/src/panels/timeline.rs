@@ -36,6 +36,7 @@ mod menus;
 mod ruler;
 mod scrollbars;
 mod snap;
+mod timeline_review;
 mod waveforms;
 
 #[cfg(test)]
@@ -97,6 +98,8 @@ pub struct TlState {
     pub cancelled: bool,
     /// Last layout (for hit-testing from the control channel).
     pub layout: Option<Layout>,
+    /// The annotation-lane band drawn this frame; a wheel over it scrolls lanes, not tracks.
+    pub review_band: Option<Rect>,
     /// Snap indicator x (screen) this frame.
     snap_x: Option<f32>,
     pub peaks: Arc<Mutex<HashMap<PeakKey, Arc<Vec<(f32, f32)>>>>>,
@@ -324,7 +327,11 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let cap_h = if cap_n > 0 { caption_area.height() + DIVIDER_H } else { 0.0 };
     let tracks_area = Rect::from_min_max(pos2(content.min.x, content.min.y + cap_h), content.max);
     let split_y = tracks_area.min.y + (tracks_area.height() - DIVIDER_H) * app.ui.timeline.split;
-    let video_area = Rect::from_min_max(pos2(rect.min.x, tracks_area.min.y), pos2(content.max.x, split_y));
+    // Review annotation lanes take a band above the video tracks; the tracks keep the same split.
+    let band_h = timeline_review::band_height(app).min((tracks_area.height() - DIVIDER_H) * 0.4);
+    let band = Rect::from_min_max(pos2(rect.min.x, tracks_area.min.y), pos2(content.max.x, tracks_area.min.y + band_h));
+    app.tl.review_band = (band_h > 0.0).then_some(band);
+    let video_area = Rect::from_min_max(pos2(rect.min.x, band.max.y), pos2(content.max.x, split_y));
     let audio_area = Rect::from_min_max(pos2(rect.min.x, split_y + DIVIDER_H), pos2(content.max.x, tracks_area.max.y - MASTER_H));
     let vh = app.ui.timeline.video_track_h;
     let ah = app.ui.timeline.audio_track_h;
@@ -380,6 +387,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 
     // ---- clips
     draw_clips(app, &ctx, &painter, seq, seq_id, &rows, &layout, content, vclip, aclip, rate, t);
+    // Read-only annotation lanes, in the band above the tracks.
+    timeline_review::paint(app, &painter, &layout, band, t);
 
     // An existing clip dragged past the outer row previews its new destination (#1187).
     if let Some(Drag::Move { clips, offset, new_track: Some((kind, band)), .. }) = app.tl.drag.clone() {
@@ -478,6 +487,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 
     // ---- interaction
     interact(app, ui, seq, &layout, rect);
+    // Registered after the Timeline's full-area interaction so a span wins a click at its point.
+    timeline_review::interact(app, ui, &layout, band);
     super::timeline_volume::interact(app, ui, seq, &layout, aclip);
     // track keyframes (drawn and edited on top of the clips)
     super::timeline_automation::show(app, ui, seq, &layout, aclip);

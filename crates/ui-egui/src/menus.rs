@@ -248,8 +248,15 @@ fn export_preview_command<'a>(app: &FilmcraftApp, id: &'a str, params: &Value) -
 /// keeps its own text undo. Kept separate so `invoke_command` stays within the complexity limit.
 fn review_history(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str) -> Option<Result<Value, String>> {
     if app.ui.focused == PanelKind::Review && matches!(id, "edit.undo" | "edit.redo") && !ctx.text_edit_focused() && app.ui.review_panel.detail.is_some() {
-        let params = json!({"cutDir": app.ui.review_panel.cut_path.trim()});
-        return Some(invoke_command(app, ctx, if id == "edit.undo" { "review.undo" } else { "review.redo" }, params));
+        let cut_dir = app.ui.review_panel.cut_path.trim().to_string();
+        let params = json!({"cutDir": cut_dir});
+        let result = invoke_command(app, ctx, if id == "edit.undo" { "review.undo" } else { "review.redo" }, params);
+        if result.is_ok() {
+            let mut review = std::mem::take(&mut app.ui.review_panel);
+            crate::panels::review::refresh_annotations(app, &mut review);
+            app.ui.review_panel = review;
+        }
+        return Some(result);
     }
     None
 }
