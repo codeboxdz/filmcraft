@@ -602,9 +602,6 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
                     .desired_width((ui.clip_rect().width() - 16.0).max(40.0)),
             );
             app.auto.add_response(&format!("review.inspector.description.{loc}"), &response, tl!("Description"));
-            if reveal && loc == locale {
-                response.request_focus();
-            }
             ui.label(egui::RichText::new(tlf!("{n}/140", n = chars)).color(if chars > 140 { t.danger } else { t.text_dim }));
         }
         for (loc, buffer) in [("en", &mut state.inspector_detail_en), ("fr", &mut state.inspector_detail_fr)] {

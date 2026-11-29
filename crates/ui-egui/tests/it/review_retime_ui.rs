@@ -97,6 +97,68 @@ fn escape_cancels_a_handle_drag_and_a_finished_drag_writes_one_op() {
 }
 
 #[test]
+fn selecting_a_span_from_timeline_allows_bracket_nudge_without_text_focus() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    // Select the span from the timeline lane.
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    d.frames(4);
+    assert!(d.harness.state().ui.review_panel.selected_annotation.is_some(), "span click selects annotation");
+    // Verify no text edit is focused (the bug was that request_focus stole it).
+    assert!(!d.harness.state().ui.review_panel.inspector_focus, "inspector_focus flag is set for scroll");
+    // Send `]` to nudge the end edge forward by one frame.
+    d.ok("ui.key", serde_json::json!({"key": "]" }));
+    d.frames(4);
+    // Check the annotation's span moved by exactly one frame (at 24000/1001, 1 frame ≈ 41.708 ms).
+    let anns = d.harness.state().ui.review_panel.annotations;
+    let ann = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists");
+    let end_ms = ann.get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
+    // The original end was 3000 ms. One frame at 24000/1001 is 41 ms (rounded).
+    assert_eq!(end_ms, 3041, "end moved by one frame");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
+fn clicking_a_handle_and_arrows_nudges_the_edge() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    // Click the end handle.
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}.end")}));
+    d.frames(4);
+    assert_eq!(d.harness.state().ui.review_panel.selected_edge.as_deref(), Some("end"), "end edge selected");
+    // Send ArrowRight to nudge forward by one frame.
+    d.ok("ui.key", serde_json::json!({"key": "ArrowRight"}));
+    d.frames(4);
+    let anns = d.harness.state().ui.review_panel.annotations;
+    let ann = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists");
+    let end_ms = ann.get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
+    assert_eq!(end_ms, 3041, "end moved by one frame via arrow");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
+fn clicking_into_the_description_field_allows_typing() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    d.frames(4);
+    // Click the description field.
+    d.ok("ui.click", serde_json::json!({"id": "review.inspector.description.en"}));
+    d.frames(4);
+    // Type some text.
+    d.ok("ui.type", serde_json::json!({"text": "Test description"}));
+    d.frames(4);
+    assert_eq!(d.harness.state().ui.review_panel.inspector_description_en, "Test description", "description buffer updated");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
 fn inspector_controls_are_drawn_and_focusable() {
     let cut = scratch_cut();
     let mut d = Driver::open(demo_session(), builder());
