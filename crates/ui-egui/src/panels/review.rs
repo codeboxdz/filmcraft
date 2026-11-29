@@ -207,6 +207,7 @@ pub(crate) fn select_annotation(state: &mut State, id: &str) {
         ann.and_then(|a| a.get("tags").and_then(Value::as_array)).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     state.inspector_modality = ann.and_then(|a| a.get("modality").and_then(Value::as_str)).unwrap_or("audio").to_string();
     state.inspector_override = ann.and_then(|a| a.get("modality_override").and_then(Value::as_bool)).unwrap_or(false);
+    state.inspector_focus = true;
 }
 
 /// Create one annotation from the selected hit row. The row's text is already masked; only its
