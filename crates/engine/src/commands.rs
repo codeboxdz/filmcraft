@@ -4290,6 +4290,10 @@ fn build() -> Vec<CommandSpec> {
     v.push(cmd!("review.generatePeaks", "Generate Waveform", [], None, r#"{"cutDir":path}"#, always, |s, p| crate::review::peaks::generate(s, p)));
     v.push(query!("review.peaksProgress", "Waveform progress", "{}", |s: &mut Session, _: &Value| Ok(crate::review::peaks::progress(s))));
     v.push(cmd!("review.cancelPeaks", "Cancel Waveform", [], None, "{}", always, |s, _| Ok(crate::review::peaks::cancel(s))));
+    v.push(query!("review.shots", "Review shots", r#"{"cutDir":path}"#, crate::review::shots::query));
+    v.push(cmd!("review.generateShots", "Detect Shots", [], None, r#"{"cutDir":path}"#, always, |s, p| crate::review::shots::generate(s, p)));
+    v.push(query!("review.shotsProgress", "Shot detection progress", "{}", |s: &mut Session, _: &Value| Ok(crate::review::shots::progress(s))));
+    v.push(cmd!("review.cancelShots", "Cancel Shot Detection", [], None, "{}", always, |s, _| Ok(crate::review::shots::cancel(s))));
     v.push(cmd!(
         "review.updateAnnotation",
         "Edit Annotation",

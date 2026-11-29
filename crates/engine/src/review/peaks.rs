@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use web_time::Instant;
 
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ pub struct PeaksJob {
     pub cancel: Arc<AtomicBool>,
 }
 
-fn probe(proxy: &Path, audio: bool) -> std::result::Result<f64, String> {
+pub(super) fn probe(proxy: &Path, audio: bool) -> std::result::Result<f64, String> {
     let mut cmd = Command::new("ffprobe");
     cmd.args(["-v", "error"]);
     if audio {
@@ -59,19 +59,20 @@ fn probe(proxy: &Path, audio: bool) -> std::result::Result<f64, String> {
     Ok(duration)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
-    let parent = path.parent().ok_or_else(|| "peaks path has no parent directory".to_string())?;
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    let parent = path.parent().ok_or_else(|| "path has no parent directory".to_string())?;
     std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let tmp = parent.join(format!(".peaks.json.tmp-{}-{nanos}", std::process::id()));
+    let name = path.file_name().map_or_else(|| "file".to_string(), |n| n.to_string_lossy().into_owned());
+    let tmp = parent.join(format!(".{name}.tmp-{}-{nanos}", std::process::id()));
     {
-        let mut file = std::fs::File::create(&tmp).map_err(|e| format!("cannot create temp peaks file: {e}"))?;
-        file.write_all(bytes).map_err(|e| format!("cannot write temp peaks file: {e}"))?;
-        file.sync_all().map_err(|e| format!("cannot fsync temp peaks file: {e}"))?;
+        let mut file = std::fs::File::create(&tmp).map_err(|e| format!("cannot create the temp file for {}: {e}", path.display()))?;
+        file.write_all(bytes).map_err(|e| format!("cannot write the temp file for {}: {e}", path.display()))?;
+        file.sync_all().map_err(|e| format!("cannot fsync the temp file for {}: {e}", path.display()))?;
     }
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("cannot rename temp peaks file: {e}")
+        format!("cannot rename the temp file to {}: {e}", path.display())
     })
 }
 

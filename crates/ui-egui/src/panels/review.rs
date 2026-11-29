@@ -73,6 +73,14 @@ pub struct State {
     pub inspector_focus: bool,
     #[serde(skip)]
     pub peaks_last_ok: Option<bool>,
+    /// Shot starts in ms (ascending) from `review.shots`. Empty when there is no scan or it is stale.
+    #[serde(skip)]
+    pub shots: Vec<i64>,
+    /// The scan ran on a different proxy than the cut has now, so it is not drawn.
+    #[serde(skip)]
+    pub shots_stale: bool,
+    #[serde(skip)]
+    pub shots_last_ok: Option<bool>,
     /// Show every taxonomy topic as a lane, not just the ones with annotations.
     #[serde(default)]
     pub show_all_lanes: bool,
@@ -119,6 +127,7 @@ fn poll(app: &mut FilmcraftApp, state: &mut State, ctx: &egui::Context) {
             state.detail = Some(Arc::clone(&detail));
             state.selected = None;
             refresh_annotations(app, state);
+            refresh_shots(app, state);
             open_video(app, state, &detail);
         }
         Some(Err(e)) => {
@@ -360,6 +369,61 @@ fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
             }
         }
     }
+    shots_controls(app, ui, state);
+}
+
+/// Re-read the cut's shot starts through `review.shots`, so the CLI and the control channel see the
+/// same file as the lane. A stale scan (the proxy changed since) is kept out of the lane.
+pub(crate) fn refresh_shots(app: &mut FilmcraftApp, state: &mut State) {
+    state.shots.clear();
+    state.shots_stale = false;
+    match app.session.execute("review.shots", json!({"cutDir": state.cut_path.trim()})) {
+        Ok(v) => {
+            state.shots_stale = v.get("stale").and_then(Value::as_bool).unwrap_or(false);
+            if !state.shots_stale {
+                state.shots = v.get("cutsMs").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+            }
+        }
+        Err(e) => state.message = e.to_string(),
+    }
+}
+
+/// Shot detection: progress with Cancel while it runs (the job lives on the session, so it survives
+/// leaving this panel) and a button when the cut has no usable scan.
+fn shots_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    let progress = app.session.execute("review.shotsProgress", json!({})).unwrap_or(json!({"running": false}));
+    if progress.get("running").and_then(Value::as_bool) == Some(true) {
+        // Forget the last result so that the finish of this run always reloads the lane.
+        state.shots_last_ok = None;
+        let pct = progress.get("pct").and_then(Value::as_f64).unwrap_or(0.0);
+        ui.label(tlf!("Detecting shots… {pct}%", pct = pct.round() as i64));
+        let cancel = ui.add(egui::Button::new(tl!("Cancel shots")));
+        app.auto.add_response("review.cancelShots", &cancel, tl!("Cancel shots"));
+        if cancel.clicked() {
+            let _ = app.session.execute("review.cancelShots", json!({}));
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        return;
+    }
+    if progress.get("ok").and_then(Value::as_bool) != state.shots_last_ok {
+        state.shots_last_ok = progress.get("ok").and_then(Value::as_bool);
+        if state.shots_last_ok == Some(true) {
+            refresh_shots(app, state);
+        }
+        if let Some(message) = progress.get("message").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+            state.message = message.to_string();
+        }
+    }
+    if state.detail.is_some() && (state.shots.is_empty() || state.shots_stale) {
+        let generate = ui.add(egui::Button::new(tl!("Detect shots")));
+        app.auto.add_response("review.generateShots", &generate, tl!("Detect shots"));
+        if generate.clicked() {
+            match app.session.execute("review.generateShots", json!({"cutDir": state.cut_path.trim()})) {
+                Ok(_) => state.message = tl!("Detecting shots in review/preview/proxy.mp4…").to_string(),
+                Err(e) => state.message = e.to_string(),
+            }
+        }
+    }
 }
 
 fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
@@ -388,6 +452,11 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         inspector(app, ui, state);
         if detail.peaks.is_none() {
             ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
+        }
+        if state.shots_stale {
+            ui.label(egui::RichText::new(tl!("Shots are stale: the preview video changed since the scan. Detect them again.")).color(app.tokens.text_dim));
+        } else if state.shots.is_empty() {
+            ui.label(egui::RichText::new(tl!("No shot boundaries: review/preview/shots.json is missing or lists none.")).color(app.tokens.text_dim));
         }
     });
 }

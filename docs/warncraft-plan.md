@@ -496,3 +496,69 @@ buttons in the panel; keyboard routing by W7. No validator or `classification.js
   `needs_review` / `needs_changes` toggles? Warnwatch's Studio does not, so this step did not add
   them; the states remain readable from files and settable by command.
 - Next slice: shots lane, with its own generator through the same sidecar pattern (do not start yet).
+
+## 21. WC10: shots lane (2026-11-28)
+
+Read first: Warnwatch `src-tauri/src/shots.rs` and `docs/core-objects.md`, `review.rs`, `review/peaks.rs`,
+`panels/review.rs`, `timeline_review.rs`, FilmCraft's `scene_detect.rs` (top), `afif-library/cut.rs`, the
+engine `Cargo.toml`. `core-objects.md` defines no shot boundaries: shots are GUI-owned derived data, like
+the proxy and the peaks. The real cut and the scratch cut carry **no original video**, only
+`review/preview/proxy.mp4`.
+
+- **W22:** the scan runs on `review/preview/proxy.mp4`, not on an original video (Warnwatch scans the
+  original; none exists in a cut folder here). The proxy is also the picture the reviewer sees. The
+  engine has its own sidecar generator and does **not** reuse FilmCraft's `scene_detect`, which decodes
+  timeline clips in-process and applies cuts to a sequence; it is a different feature.
+- **W23:** shot starts are snapped onto the proxy's own frame grid with `afif_time::Fps` (integer maths, the
+  rate read from ffprobe's `r_frame_rate` as an exact fraction), not with Warnwatch's float rounding. A shot
+  start is therefore a frame start, and the lane places it with the WC1 frame rule. Warnwatch's other
+  constants are kept: scene score 0.30, minimum gap 250 ms, nothing within 100 ms of the start, nothing at or
+  after the end.
+- **W24:** `review/preview/shots.json` keeps Warnwatch's `warnwatch.shots/1` keys (`format`, `video`,
+  `video_bytes`, `duration`, `fps`, `threshold`, `cuts_ms`), so both apps read it. `video` is `proxy.mp4`. A
+  scan is **stale** when `video` or `video_bytes` no longer match the proxy; a stale scan is not drawn and the
+  panel says so. Consequence: a file written by Warnwatch against an original video reads as stale here, and
+  one written here reads as stale there if that cut has an original video. Regenerating is cheap; this is
+  logged rather than hidden.
+- **W25:** the job type, `probe` and `write_atomic` are **shared with peaks**, not copied (AGENTS rule 9):
+  `PeaksJob` / `PeaksProgress` are used under the aliases `ShotsJob` / `ShotsProgress`, and `write_atomic` now
+  names the file in its temp name and errors instead of saying "peaks". Renaming the shared types to a neutral
+  name is a separate move PR (rule 8). Cancel and progress live on `Session.shots_job`.
+- **W26:** commands: `review.generateShots`, `review.shotsProgress`, `review.cancelShots`, and a query
+  `review.shots {cutDir}` (`present`, `stale`, `cutsMs`, `durationMs`, `fps`, `threshold`, `skipped`,
+  `note`). The reader lives in the engine, not in `afif-library`: the engine has no dependency on it, and the
+  panel already reads annotations through a command. A missing file is `present: false`, not an error. A
+  hostile entry (negative, fractional, non-number) is skipped and counted; a foreign format, a missing list,
+  more than 200 000 cuts or a file over 64 MiB is an error that says to generate the shots again.
+- **W27:** the scan reads ffmpeg's stderr to the end with bounded, lossy-UTF-8 line reads, so a long or
+  non-UTF-8 line cannot make ffmpeg block on a full pipe. More than 200 000 cuts aborts the run (the threshold
+  is firing on noise) and leaves any existing file alone. Not run under `nice` (not portable); ffmpeg gets
+  `-threads 4`.
+- **Lane (W26 cont.):** the shots strip is the bottom band of the Timeline's review area, under the waveform
+  (`split()` now decides all four bands for painting, interaction and wheel). One tick per shot start, frame
+  snapped, thinned to at least 3 px apart; only the on-screen range is looked at each frame. A click on a tick
+  seeks through `seek_ms`. Automation ids: `timeline.shots.lane`, `timeline.shots.cut.<index>`,
+  `review.generateShots`, `review.cancelShots`.
+
+**Status at the end of this session: written and wired, not built.** The session that wrote this had file
+access, no shell. Nothing was compiled, linted, tested or run, and nothing was checked live. The module is
+declared (`pub mod shots;` in `review.rs`), `Session` has a `shots_job` field, and the four commands are
+registered next to the peaks ones in `commands.rs`. Expect compile or lint fixes on the first `cargo check`:
+this was written against the code as read, with no compiler.
+
+- Not done, on purpose: the scan has not been run on the real proxy, so the cut count, the run time and how
+  well the 0.30 threshold suits this cut are **unmeasured**. The code that spawns ffmpeg is
+  untested; the tests cover parsing, snapping, the hostile-file rules, staleness and the refusal paths.
+- Next slice: scenes/siblings from annotation clustering, or snapping the drag handles to shot starts (Warnwatch
+  todo 12 names the playhead and neighbours; shot starts are a natural third candidate). Not started.
+
+## 21. WC10 build/CI record (2026-11-29)
+
+- First `cargo check -p filmcraft-engine` passed with no code fixes. `cargo test -p filmcraft-engine review::shots` passed 7 tests; `cargo test -p filmcraft-ui-egui timeline_review` passed 4.
+- `cargo xtask ci` initially failed at `fmt --check` (three formatting diffs in the new WC10 code); `cargo fmt` fixed them.
+- CI then failed at the workspace test step. Fixes made in WC10 code: `std::time::Instant` → `web_time::Instant` in `review/shots.rs` and `review/peaks.rs` (wasm clock test forbids std Instant); wheel interception narrowed to the lane sub-band and only when lanes overflow, which restored six `timeline_scroll_ui` tests.
+- Three CI failures remain and are **not** fixed here:
+  1. `profile_root::tests::linux_fences_the_dev_desktop_entry_the_icon_theme_and_the_stable_flatpak` — fails on clean `HEAD` in a separate worktree with a separate target dir (`git worktree add /home/sero/workspace/warncraft-head HEAD`; `cargo test -p filmcraft --bin filmcraft profile_root::tests::linux_fences_the_dev`). Same assertion at `apps/filmcraft/src/profile_root.rs:426`. Note: the package is `filmcraft` (app), not the engine.
+  2. `timeline_track_menu_ui::the_empty_part_of_the_header_column_offers_the_dialogs` — fails on clean `HEAD` in the same worktree with a separate target dir (`cargo test -p filmcraft-ui-egui --test it timeline_track_menu_ui`). Same assertion at `crates/ui-egui/tests/it/timeline_track_menu_ui.rs:78`. This is the one most plausibly related to WC10's band layout; the clean-worktree run rules that out.
+  3. `graphics::probe::tests::a_test_start_passes_fails_or_dies_as_its_lines_and_exit_say` — flaky: passed alone on clean `HEAD` and on the working tree, failed once inside the full parallel `cargo test --workspace --lib --bins --tests --no-fail-fast` run. A clean-worktree full-suite rerun could not complete because `/tmp` hit its disk quota, so this one is **not** claimed to reproduce on a clean worktree under the full suite; a later green run must not be read as proof it was fixed.
+- `cargo xtask ci` is therefore red on this machine for unrelated/flaky reasons; WC10's own tests pass. Commit message says so explicitly.

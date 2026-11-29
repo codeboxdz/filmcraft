@@ -22,6 +22,7 @@ use super::Layout;
 const LANE_H: f32 = 18.0;
 const HIT_LANE_H: f32 = 18.0;
 const WAVE_H: f32 = 24.0;
+const SHOT_H: f32 = 14.0;
 const MAX_BAND_H: f32 = 144.0;
 
 /// Every topic, not just the 34 in the spec's v1 launch scope. The other nine are human-only, not
@@ -32,7 +33,20 @@ fn all_topic_slugs() -> impl Iterator<Item = &'static str> {
 
 /// The band's height for the current annotations, capped so the tracks keep most of the panel.
 pub(crate) fn band_height(app: &FilmcraftApp) -> f32 {
-    HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H) + WAVE_H
+    HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H) + WAVE_H + SHOT_H
+}
+
+/// The four bands of the review area, top to bottom: hits, annotation lanes, waveform, shots. One
+/// place decides the geometry so painting, interaction and wheel scrolling cannot disagree.
+fn split(whole: Rect) -> (Rect, Rect, Rect, Rect) {
+    let hits_bottom = (whole.min.y + HIT_LANE_H).min(whole.max.y);
+    let hits = Rect::from_min_max(whole.min, pos2(whole.max.x, hits_bottom));
+    let shots_top = (whole.max.y - SHOT_H).max(hits_bottom);
+    let wave_top = (shots_top - WAVE_H).max(hits_bottom);
+    let lanes = Rect::from_min_max(pos2(whole.min.x, hits_bottom), pos2(whole.max.x, wave_top));
+    let wave = Rect::from_min_max(pos2(whole.min.x, wave_top), pos2(whole.max.x, shots_top));
+    let shots = Rect::from_min_max(pos2(whole.min.x, shots_top), whole.max);
+    (hits, lanes, wave, shots)
 }
 
 /// Which end of an annotation span a drag is moving.
@@ -231,13 +245,19 @@ fn lane_label(slug: &str) -> String {
 
 /// A wheel over the band scrolls the lanes instead of zooming or scrolling the tracks.
 pub(crate) fn wheel(app: &mut FilmcraftApp, pointer: egui::Pos2, delta_y: f32, band: Rect) -> bool {
-    if delta_y == 0.0 || !band.contains(pointer) {
+    if delta_y == 0.0 {
+        return false;
+    }
+    let (_, lane_band, _, _) = split(band);
+    if !lane_band.contains(pointer) {
         return false;
     }
     let lanes = lanes(app);
     let total = lanes.len() as f32 * LANE_H;
-    let ann_band_h = (band.height() - HIT_LANE_H - WAVE_H).max(0.0);
-    let max = (total - ann_band_h).max(0.0);
+    let max = (total - lane_band.height()).max(0.0);
+    if max <= 0.0 {
+        return false;
+    }
     let scroll = &mut app.ui.review_panel.lane_scroll;
     *scroll = (*scroll + delta_y).clamp(0.0, max);
     true
@@ -248,12 +268,10 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
     if whole.height() <= 0.0 {
         return;
     }
-    let hit_band = Rect::from_min_max(whole.min, pos2(whole.max.x, whole.min.y + HIT_LANE_H));
-    let band_end = whole.max.y - WAVE_H;
-    let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), pos2(whole.max.x, band_end.max(whole.min.y + HIT_LANE_H)));
-    let wave_band = Rect::from_min_max(pos2(whole.min.x, band_end), whole.max);
+    let (hit_band, band, wave_band, shot_band) = split(whole);
     paint_hits(app, painter, layout, hit_band, t);
     paint_wave(app, painter, layout, wave_band, t);
+    paint_shots(app, painter, layout, shot_band, t);
     if band.height() <= 0.0 {
         return;
     }
@@ -404,6 +422,84 @@ fn paint_wave(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &Layout, 
     app.auto.add("timeline.review.waveform", band, "Waveform");
 }
 
+/// Indices of the sorted shot starts that fall inside `[from_ms, to_ms]`. An inverted window is empty.
+fn cuts_in(shots: &[i64], from_ms: i64, to_ms: i64) -> std::ops::Range<usize> {
+    let a = shots.partition_point(|ms| *ms < from_ms);
+    let b = shots.partition_point(|ms| *ms <= to_ms).max(a);
+    a..b
+}
+
+/// The shot starts on screen with their index in the full list. Only these are looked at each
+/// frame, so the cost follows what is visible, not the number of shots in the cut.
+fn visible_shots(app: &FilmcraftApp, layout: &Layout) -> Vec<(usize, i64)> {
+    let shots = &app.ui.review_panel.shots;
+    if shots.is_empty() {
+        return Vec::new();
+    }
+    let from = (layout.tick_at(layout.content.min.x).seconds() * 1000.0) as i64 - 1000;
+    let to = (layout.tick_at(layout.content.max.x).seconds() * 1000.0) as i64 + 1000;
+    let range = cuts_in(shots, from, to);
+    let first = range.start;
+    shots.get(range).unwrap_or_default().iter().enumerate().map(|(i, ms)| (first + i, *ms)).collect()
+}
+
+/// The shot starts to draw and to make clickable: frame-snapped like every other lane (WC1), and
+/// thinned so that two ticks are never closer than 3 px. Zooming in brings the thinned ones back.
+fn shot_ticks(app: &FilmcraftApp, layout: &Layout) -> Vec<(usize, i64, f32)> {
+    let mut out = Vec::new();
+    let mut last = f32::NEG_INFINITY;
+    for (index, ms) in visible_shots(app, layout) {
+        let x = snapped_x(app, layout, ms);
+        if x < layout.content.min.x || x > layout.content.max.x || x - last < 3.0 {
+            continue;
+        }
+        last = x;
+        out.push((index, ms, x));
+    }
+    out
+}
+
+/// The shots strip: one tick at the first frame of each new shot. A scan that is stale (the proxy
+/// changed) draws nothing and says so in the label.
+fn paint_shots(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &Layout, band: Rect, t: Tokens) {
+    if band.height() <= 0.0 {
+        return;
+    }
+    let label = if app.ui.review_panel.shots_stale { tl!("Shots · stale") } else { tl!("Shots") };
+    let clipped = painter.with_clip_rect(Rect::from_min_max(band.min, pos2(layout.content.max.x, band.max.y)));
+    clipped.rect_filled(band, 0.0, t.tl_track_bg);
+    clipped.line_segment([pos2(band.min.x, band.max.y - 0.5), pos2(band.max.x, band.max.y - 0.5)], Stroke::new(1.0, t.separator));
+    clipped.text(pos2(band.min.x + 6.0, band.min.y + 2.0), Align2::LEFT_TOP, label, Tokens::ui(9.0), t.text_dim);
+    let ticks = painter.with_clip_rect(band.intersect(layout.content));
+    for (_, _, x) in shot_ticks(app, layout) {
+        ticks.line_segment([pos2(x, band.min.y + 2.0), pos2(x, band.max.y - 2.0)], Stroke::new(1.5, t.text_dim));
+    }
+    app.auto.add("timeline.shots.lane", band, label);
+}
+
+/// A click on a shot start seeks to that frame, through the same frame-accurate rule as every other
+/// lane. Registered after the Timeline's own interaction so the tick wins its few pixels.
+fn interact_shots(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layout, band: Rect) {
+    if band.height() <= 0.0 {
+        return;
+    }
+    let area = band.intersect(layout.content);
+    for (index, ms, x) in shot_ticks(app, layout) {
+        let rect = Rect::from_min_max(pos2(x - 2.0, area.min.y), pos2(x + 2.0, area.max.y)).intersect(area);
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            continue;
+        }
+        let id = format!("timeline.shots.cut.{index}");
+        let time = afif_time::format_timecode_ms(ms);
+        let response =
+            ui.interact(rect, egui::Id::unique(&id), Sense::click()).on_hover_text(tlf!("Shot {n} starts at {time}", n = index + 2, time = time.clone()));
+        app.auto.add_response(&id, &response, &time);
+        if response.clicked() {
+            crate::panels::review::seek_ms(app, ms);
+        }
+    }
+}
+
 /// The on-screen rectangle of one visible span. A two-second span is a fraction of a pixel when
 /// the whole cut is in view, so it gets a small floor to stay visible and clickable; the stored
 /// time is unchanged.
@@ -426,9 +522,7 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
     if whole.height() <= 0.0 {
         return;
     }
-    let hit_band = Rect::from_min_max(whole.min, pos2(whole.max.x, whole.min.y + HIT_LANE_H));
-    let band_end = whole.max.y - WAVE_H;
-    let band = Rect::from_min_max(pos2(whole.min.x, whole.min.y + HIT_LANE_H), pos2(whole.max.x, band_end.max(whole.min.y + HIT_LANE_H)));
+    let (hit_band, band, _, shot_band) = split(whole);
     if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
         && let Some(drag) = app.tl.review_drag.as_mut()
     {
@@ -447,6 +541,7 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
             crate::panels::review::seek_ms(app, hit.start_ms);
         }
     }
+    interact_shots(app, ui, layout, shot_band);
     if band.height() <= 0.0 {
         return;
     }
@@ -570,6 +665,29 @@ pub(crate) fn keyboard(app: &mut FilmcraftApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_shot_starts_on_screen_are_selected() {
+        let shots = [500_i64, 1_000, 2_000, 2_000, 9_000, 20_000];
+        let range = cuts_in(&shots, 1_000, 9_000);
+        assert!(shots[range.clone()].iter().all(|ms| (1_000..=9_000).contains(ms)));
+        assert_eq!(range.len(), shots.iter().filter(|ms| (1_000..=9_000).contains(*ms)).count(), "none inside the window is dropped");
+        assert!(cuts_in(&shots, 30_000, 40_000).is_empty());
+        assert!(cuts_in(&shots, 5, 1).is_empty(), "an inverted window selects nothing");
+        assert!(cuts_in(&[], 0, 10).is_empty());
+    }
+
+    #[test]
+    fn the_review_bands_tile_the_area_in_order_without_overlap() {
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 200.0));
+        let (hits, lanes, wave, shots) = split(whole);
+        assert_eq!((hits.min.y, shots.max.y), (whole.min.y, whole.max.y));
+        assert!(hits.max.y <= lanes.min.y && lanes.max.y <= wave.min.y && wave.max.y <= shots.min.y);
+        assert_eq!((wave.height(), shots.height()), (WAVE_H, SHOT_H));
+        // An area too small for every band never gives a band a negative height.
+        let tiny = split(Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 10.0)));
+        assert!([tiny.0, tiny.1, tiny.2, tiny.3].iter().all(|r| r.height() >= 0.0));
+    }
 
     #[test]
     fn real_annotations_make_lanes_in_taxonomy_order() {

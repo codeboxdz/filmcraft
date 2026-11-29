@@ -11,6 +11,7 @@ use afif_review::{AnnotationPatch, AnnotationStore, new_annotation_id};
 use serde_json::{Value, json};
 
 pub mod peaks;
+pub mod shots;
 
 pub use peaks::PeaksJob;
 
