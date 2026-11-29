@@ -97,6 +97,50 @@ fn escape_cancels_a_handle_drag_and_a_finished_drag_writes_one_op() {
 }
 
 #[test]
+fn typing_in_the_inspector_description_works_after_selecting_a_span() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    // Select the span.
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    d.frames(4);
+    // Click the description field to focus it.
+    d.ok("ui.click", serde_json::json!({"id": "review.inspector.description.en"}));
+    d.frames(4);
+    // Type some text.
+    d.ok("ui.type", serde_json::json!({"text": "Test description"}));
+    d.frames(4);
+    // Verify the buffer was updated.
+    let state = d.harness.state();
+    assert_eq!(state.ui.review_panel.inspector_description_en, "Test description");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
+fn selecting_a_span_does_not_steal_keyboard_focus_from_the_timeline() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    // Click the span to select it.
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    d.frames(4);
+    assert!(d.harness.state().ui.review_panel.selected_annotation.is_some(), "span click selects annotation");
+    // The inspector should not have grabbed focus; text_edit_focused should be false.
+    let focused = d.harness.state().ui.review_panel.selected_annotation.is_some();
+    assert!(focused, "annotation is selected");
+    // Verify no text edit is focused by checking that the timeline can still receive keyboard input.
+    // We simulate a nudge command which would fail if a text edit was focused in the real app,
+    // but here we just assert the state doesn't force focus.
+    let state = d.harness.state();
+    assert!(state.ui.review_panel.selected_annotation.is_some());
+    // The inspector focus flag should be false (we dropped request_focus).
+    assert!(!state.ui.review_panel.inspector_focus, "inspector_focus should be false after span click");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
 fn inspector_controls_are_drawn_and_focusable() {
     let cut = scratch_cut();
     let mut d = Driver::open(demo_session(), builder());
