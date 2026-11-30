@@ -54,6 +54,12 @@ impl FilmcraftApp {
                 return;
             }
         }
+        // A selected annotation owns its nudge keys. Run before the framework focus gate: a
+        // focused handle counts as "keyboard taken" and would suppress both the nudge and the
+        // playhead step. A dialog or a focused text field keeps its own keys.
+        if self.dialog.is_none() && self.ui.clip_dialog.is_none() && !ctx.text_edit_focused() && panels::review::take_nudge_keys(self, ctx) {
+            return;
+        }
         // The runtime keeps egui's focus on the framework stop or the hosted canvas a press reached,
         // so egui's own `egui_wants_keyboard_input` would end every shortcut after a click on a panel.
         if crate::framework::keyboard_taken(ctx) || self.dialog == Some(Dialog::Shortcuts) || self.ui.clip_dialog.is_some() {

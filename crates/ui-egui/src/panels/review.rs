@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use afif_library::{CutDetail, DerivedState, Event, HitGroup, load_cut_detail};
+use afif_model::annotations::Annotation;
+use afif_review::overlap::{Span, clusters};
 use egui::{Align2, Color32, Rect, Sense, vec2};
 use filmcraft_time::FrameRate;
 use serde::{Deserialize, Serialize};
@@ -50,6 +52,11 @@ pub struct State {
     /// Which edge a retime handle last focused; keyboard nudge uses it.
     #[serde(default)]
     pub selected_edge: Option<String>,
+    /// True only while a retime handle was the last timeline thing the user touched. Arrow keys
+    /// nudge the edge only then; any other selection or press disarms it, so Left/Right go back
+    /// to stepping the playhead. Never persisted: a restart starts disarmed.
+    #[serde(skip)]
+    pub edge_armed: bool,
     /// Synthetic hit copies for the load check only. Never written to disk or shown as data.
     #[serde(skip)]
     pub(crate) debug_hits: Vec<HitSpan>,
@@ -73,6 +80,10 @@ pub struct State {
     pub inspector_focus: bool,
     #[serde(skip)]
     pub peaks_last_ok: Option<bool>,
+    #[serde(default)]
+    pub include_unvalidated: bool,
+    #[serde(skip)]
+    pub export_issues: Vec<Value>,
     /// Shot starts in ms (ascending) from `review.shots`. Empty when there is no scan or it is stale.
     #[serde(skip)]
     pub shots: Vec<i64>,
@@ -199,6 +210,7 @@ pub(crate) fn select_annotation(state: &mut State, id: &str) {
     let ann = state.annotations.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id));
     state.selected_annotation = Some(id.to_string());
     state.selected_hit = None;
+    state.edge_armed = false;
     state.inspector_description_en = text(ann.and_then(|a| a.get("description")), "en");
     state.inspector_description_fr = text(ann.and_then(|a| a.get("description")), "fr");
     state.inspector_detail_en = text(ann.and_then(|a| a.get("detail")), "en");
@@ -208,6 +220,63 @@ pub(crate) fn select_annotation(state: &mut State, id: &str) {
     state.inspector_modality = ann.and_then(|a| a.get("modality").and_then(Value::as_str)).unwrap_or("audio").to_string();
     state.inspector_override = ann.and_then(|a| a.get("modality_override").and_then(Value::as_bool)).unwrap_or(false);
     state.inspector_focus = true;
+}
+
+/// Select the annotation and arm one of its handles, so arrow keys nudge that edge.
+pub(crate) fn arm_edge(state: &mut State, id: &str, edge: &str) {
+    select_annotation(state, id);
+    state.selected_edge = Some(edge.to_string());
+    state.edge_armed = true;
+    // A handle owns the keyboard; do not hand focus to the description field.
+    state.inspector_focus = false;
+}
+
+/// Whether Left/Right nudge a span edge (true) or step the playhead (false).
+pub(crate) fn arrows_nudge(state: &State) -> bool {
+    state.edge_armed && state.selected_annotation.is_some() && state.selected_edge.is_some()
+}
+
+/// Consume the nudge keys for the selected annotation, if any. `[` / `]` and Left / Right move the
+/// armed edge one frame (Shift ten). Brackets have no FilmCraft binding and always work on the
+/// selected annotation. Arrow keys are the engine's frame-step shortcuts, so they are consumed only
+/// while a handle is armed (the last timeline interaction); another selection or press disarms it.
+/// Returns true only when a key was consumed. The call site gates on an open dialog and a focused
+/// text field; here we also refuse when nothing is selected.
+pub(crate) fn take_nudge_keys(app: &mut FilmcraftApp, ctx: &egui::Context) -> bool {
+    let Some(id) = app.ui.review_panel.selected_annotation.clone() else { return false };
+    let handle = arrows_nudge(&app.ui.review_panel);
+    let (back, forward, shift) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::OpenBracket) || (handle && i.key_pressed(egui::Key::ArrowLeft)),
+            i.key_pressed(egui::Key::CloseBracket) || (handle && i.key_pressed(egui::Key::ArrowRight)),
+            i.modifiers.shift,
+        )
+    });
+    if !back && !forward {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            !matches!(
+                e,
+                egui::Event::Key { key: egui::Key::OpenBracket | egui::Key::CloseBracket | egui::Key::ArrowLeft | egui::Key::ArrowRight, pressed: true, .. }
+            )
+        })
+    });
+    let frames = if shift { 10 } else { 1 };
+    let frames = if back { -frames } else { frames };
+    let edge = app.ui.review_panel.selected_edge.as_deref().unwrap_or("end").to_string();
+    let cut = app.ui.review_panel.cut_path.trim().to_string();
+    let result = app.session.execute("review.nudgeSpan", json!({"cutDir": cut, "id": id, "edge": edge, "frames": frames}));
+    match result {
+        Ok(_) => {
+            let mut review = std::mem::take(&mut app.ui.review_panel);
+            refresh_annotations(app, &mut review);
+            app.ui.review_panel = review;
+        }
+        Err(e) => app.ui.status = e.to_string(),
+    }
+    true
 }
 
 /// Create one annotation from the selected hit row. The row's text is already masked; only its
@@ -450,6 +519,7 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         list(app, ui, state, &rows);
         annotation_list(app, ui, state);
         inspector(app, ui, state);
+        export_section(app, ui, state);
         if detail.peaks.is_none() {
             ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
         }
@@ -511,37 +581,122 @@ fn untrusted_evidence(state: &State, a: &Value) -> bool {
 }
 
 /// The annotations already in the cut's Warnwatch file, drawn under the suggestion list.
+/// A derived scene: the transitive closure of strictly overlapping annotation spans. No scene id is
+/// stored; clustering is temporal, as Warnwatch's F1 decision requires.
+#[derive(Clone, Debug)]
+struct SceneGroup {
+    start_ms: i64,
+    end_ms: i64,
+    ids: Vec<String>,
+}
+
+fn scenes(annotations: &[Value]) -> Vec<SceneGroup> {
+    let spans: Vec<Span> = annotations.iter().filter_map(|a| serde_json::from_value::<Annotation>(a.clone()).ok()).map(|a| Span::from_annotation(&a)).collect();
+    clusters(&spans)
+        .into_iter()
+        .map(|c| SceneGroup {
+            start_ms: c.iter().map(|s| s.start_ms).min().unwrap_or(0),
+            end_ms: c.iter().map(|s| s.end_ms).max().unwrap_or(0),
+            ids: c.into_iter().map(|s| s.id).collect(),
+        })
+        .collect()
+}
+
 fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     let t = app.tokens;
     ui.separator();
     ui.label(tlf!("Annotations ({n})", n = state.annotations.len()));
-    // Newest first: the annotation just made is visible without scrolling.
-    for index in (0..state.annotations.len()).rev() {
-        let a = state.annotations[index].clone();
-        let id = a.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
-        let slug = a.get("topic").and_then(|v| v.get("slug")).and_then(Value::as_str).unwrap_or("?");
-        let status = a.get("state").and_then(Value::as_str).unwrap_or("?");
-        let span = a.get("span_ms").and_then(Value::as_array);
-        let start = span.and_then(|s| s.first()).and_then(Value::as_i64);
-        let end = span.and_then(|s| s.get(1)).and_then(Value::as_i64);
-        let mut text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
-        if untrusted_evidence(state, &a) {
-            text.push_str(tl!(" · segment timing (not mute-safe)"));
-        }
-        let selected = state.selected_annotation.as_deref() == Some(id.as_str());
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.clip_rect().width().max(1.0), ROW_HEIGHT), egui::Sense::click());
-        if selected || response.hovered() {
-            ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
-        }
-        ui.painter().text(rect.min + vec2(4.0, 6.0), Align2::LEFT_TOP, &text, crate::theme::Tokens::ui(11.0), t.text);
-        app.auto.add_response(&format!("review.annotation.{id}"), &response, slug);
-        if response.clicked() {
-            select_annotation(state, &id);
-            if let Some(ms) = start {
-                seek_ms(app, ms);
+    let groups = scenes(&state.annotations);
+    if groups.is_empty() {
+        ui.label(tl!("No annotations yet."));
+    }
+    for (scene_index, group) in groups.iter().enumerate() {
+        let header = tlf!("Scene · {n} annotations · {span}", n = group.ids.len(), span = span_text(Some(group.start_ms), Some(group.end_ms)),);
+        let r = ui.label(egui::RichText::new(header).color(t.accent));
+        app.auto.add_response(&format!("review.scene.{scene_index}"), &r, tl!("Scene"));
+        // Newest first: the annotation just made is visible without scrolling.
+        for id in group.ids.iter().rev() {
+            let Some(a) = state.annotations.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str())).cloned() else {
+                continue;
+            };
+            let slug = a.get("topic").and_then(|v| v.get("slug")).and_then(Value::as_str).unwrap_or("?");
+            let status = a.get("state").and_then(Value::as_str).unwrap_or("?");
+            let span = a.get("span_ms").and_then(Value::as_array);
+            let start = span.and_then(|s| s.first()).and_then(Value::as_i64);
+            let end = span.and_then(|s| s.get(1)).and_then(Value::as_i64);
+            let mut text = format!("{} · {} · {status} · {id}", nice(slug), span_text(start, end));
+            if untrusted_evidence(state, &a) {
+                text.push_str(tl!(" · segment timing (not mute-safe)"));
+            }
+            let selected = state.selected_annotation.as_deref() == Some(id.as_str());
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.clip_rect().width().max(1.0), ROW_HEIGHT), egui::Sense::click());
+            if selected || response.hovered() {
+                ui.painter().rect_filled(rect, 3.0, if selected { t.row_selected } else { t.hover });
+            }
+            ui.painter().text(rect.min + vec2(4.0, 6.0), Align2::LEFT_TOP, &text, crate::theme::Tokens::ui(11.0), t.text);
+            app.auto.add_response(&format!("review.annotation.{id}"), &response, slug);
+            if response.clicked() {
+                select_annotation(state, id);
+                if let Some(ms) = start {
+                    seek_ms(app, ms);
+                }
             }
         }
     }
+}
+
+/// Validator and export controls. Validation is a read; the export writes only classification.json.
+fn export_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    egui::CollapsingHeader::new(tl!("Export")).default_open(true).show(ui, |ui| {
+        let toggle = ui.checkbox(&mut state.include_unvalidated, tl!("Include unvalidated"));
+        app.auto.add_response("review.export.includeUnvalidated", &toggle, tl!("Include unvalidated"));
+        let check = ui.add(egui::Button::new(tl!("Check")));
+        app.auto.add_response("review.export.check", &check, tl!("Check"));
+        if check.clicked() {
+            let params = json!({"cutDir": state.cut_path.trim(), "includeUnvalidated": state.include_unvalidated});
+            match app.session.execute("review.validate", params) {
+                Ok(v) => state.export_issues = v.get("issues").and_then(Value::as_array).cloned().unwrap_or_default(),
+                Err(e) => state.message = e.to_string(),
+            }
+        }
+        let run = ui.add(egui::Button::new(tl!("Export classification.json")));
+        app.auto.add_response("review.export.run", &run, tl!("Export classification.json"));
+        if run.clicked() {
+            let params = json!({
+                "cutDir": state.cut_path.trim(),
+                "includeUnvalidated": state.include_unvalidated,
+            });
+            match app.session.execute("review.exportClassification", params) {
+                Ok(v) => {
+                    state.export_issues = v.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
+                    state.message = tlf!("Exported {n} events.", n = v.get("exported").and_then(Value::as_u64).unwrap_or(0)).to_string();
+                }
+                Err(e) => state.message = e.to_string(),
+            }
+        }
+        let issues = state.export_issues.clone();
+        for (index, issue) in issues.iter().enumerate() {
+            let t = app.tokens;
+            let error = issue.get("severity").and_then(Value::as_str) == Some("error");
+            let message = issue.get("message").and_then(Value::as_str).unwrap_or("");
+            let code = issue.get("code").and_then(Value::as_str).unwrap_or("");
+            let text = format!("{code}: {message}");
+            let (rect, response) = ui.allocate_exact_size(vec2(ui.clip_rect().width().max(1.0), ROW_HEIGHT), egui::Sense::click());
+            ui.painter().text(
+                rect.min + vec2(4.0, 6.0),
+                Align2::LEFT_TOP,
+                &text,
+                crate::theme::Tokens::ui(11.0),
+                if error { t.danger } else { t.render_yellow },
+            );
+            app.auto.add_response(&format!("review.export.issue.{index}"), &response, code);
+            if response.clicked()
+                && let Some(id) = issue.get("annotationId").and_then(Value::as_str)
+            {
+                select_annotation(state, id);
+            }
+        }
+    });
 }
 
 fn run_annotation_command(app: &mut FilmcraftApp, state: &mut State, command: &str, mut params: Value) {
@@ -592,6 +747,38 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
             run_annotation_command(app, state, "review.updateAnnotation", json!({"id": id, "topic": next_slug, "locale": locale}));
         }
         ui.label(format!("{} · tier {tier}", lane_label(slug)));
+        let siblings: Vec<(String, String)> = scenes(&state.annotations)
+            .into_iter()
+            .find(|g| g.ids.iter().any(|s| s == &id))
+            .map(|g| {
+                g.ids
+                    .into_iter()
+                    .filter(|s| s != &id)
+                    .map(|sid| {
+                        let label = state
+                            .annotations
+                            .iter()
+                            .find(|a| a.get("id").and_then(Value::as_str) == Some(sid.as_str()))
+                            .and_then(|a| a.get("topic").and_then(|t| t.get("slug")).and_then(Value::as_str))
+                            .map(nice)
+                            .unwrap_or_else(|| sid.clone());
+                        (sid, label)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !siblings.is_empty() {
+            ui.label(tl!("Also in this scene"));
+            ui.horizontal_wrapped(|ui| {
+                for (sid, label) in siblings {
+                    let r = ui.add(egui::Button::new(&label));
+                    app.auto.add_response(&format!("review.sibling.{sid}"), &r, &label);
+                    if r.clicked() {
+                        select_annotation(state, &sid);
+                    }
+                }
+            });
+        }
 
         for (loc, buffer) in [("en", &mut state.inspector_description_en), ("fr", &mut state.inspector_description_fr)] {
             let chars = buffer.chars().count();
@@ -857,7 +1044,7 @@ fn nice(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{frame_for_ms, nice, span_text, tier_color};
+    use super::{frame_for_ms, nice, scenes, span_text, tier_color};
     use egui::Color32;
     use filmcraft_time::{FrameRate, Tick};
 
@@ -892,5 +1079,19 @@ mod tests {
             // The tick seek this replaces floored to the frame before.
             assert_eq!(rate.frame_at(Tick(ms * 254_016_000)), frame - 1);
         }
+    }
+    #[test]
+    fn scenes_cluster_overlapping_annotations_from_a_real_fixture() {
+        let text = include_str!("../../../../fixtures/review-fr-s01e04/review/annotations.json");
+        let file: serde_json::Value = serde_json::from_str(text).unwrap();
+        let mut list = file["annotations"].as_array().unwrap().clone();
+        assert_eq!(scenes(&list).len(), 5, "the real fixture has five separate scenes");
+        for a in &mut list {
+            a["span_ms"] = serde_json::json!([1_000, 3_000]);
+        }
+        let groups = scenes(&list);
+        assert_eq!(groups.len(), 1, "overlapping siblings share one scene");
+        assert_eq!(groups[0].ids.len(), 5);
+        assert_eq!((groups[0].start_ms, groups[0].end_ms), (1_000, 3_000));
     }
 }

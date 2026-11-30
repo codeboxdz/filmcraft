@@ -105,6 +105,8 @@ pub struct TlState {
     pub(crate) review_drag: Option<timeline_review::ReviewDrag>,
     /// x of the snap indicator while a retime is snapping to the playhead or a neighbour.
     pub review_snap_x: Option<f32>,
+    /// Handle under the pointer this frame, for grip drawing and a resize cursor.
+    pub(crate) review_hover_handle: Option<(String, timeline_review::Edge)>,
     /// Exponentially smoothed cost of the review lane paint + layout, in ms per frame.
     pub review_lane_ms: f64,
     /// Snap indicator x (screen) this frame.
@@ -503,7 +505,6 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     interact(app, ui, seq, &layout, rect);
     // Registered after the Timeline's full-area interaction so a span wins a click at its point.
     timeline_review::interact(app, ui, &layout, band);
-    timeline_review::keyboard(app, &ctx);
     let lane_ms = lane_start.elapsed().as_secs_f64() * 1000.0;
     let ema = app.tl.review_lane_ms;
     app.tl.review_lane_ms = if ema == 0.0 { lane_ms } else { ema * 0.9 + lane_ms * 0.1 };

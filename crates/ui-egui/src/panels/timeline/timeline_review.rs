@@ -24,6 +24,9 @@ const HIT_LANE_H: f32 = 18.0;
 const WAVE_H: f32 = 24.0;
 const SHOT_H: f32 = 14.0;
 const MAX_BAND_H: f32 = 144.0;
+/// Hit width of an annotation handle. Both handles stay inside their own span, so they cannot
+/// steal a neighbouring span's click.
+const HANDLE_HIT_W: f32 = 8.0;
 
 /// Every topic, not just the 34 in the spec's v1 launch scope. The other nine are human-only, not
 /// a bug or a filter in the lane renderer (W9).
@@ -65,6 +68,12 @@ impl Edge {
     }
 }
 
+/// The two handle hit rects of a span. They never overlap and never leave the span's own rect.
+fn handle_rects(rect: Rect) -> (Rect, Rect) {
+    let w = HANDLE_HIT_W.min(rect.width() / 2.0);
+    (Rect::from_min_max(rect.min, pos2(rect.min.x + w, rect.max.y)), Rect::from_min_max(pos2(rect.max.x - w, rect.min.y), rect.max))
+}
+
 /// A retime drag in progress. `preview` is only drawn; `original` is restored on Escape.
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewDrag {
@@ -79,6 +88,25 @@ pub(crate) struct ReviewDrag {
 /// Snap a millisecond edge to the frame grid, then to the playhead or a neighbouring annotation
 /// edge when one is within a few pixels. Shift disables the non-grid candidates. All annotation
 /// lanes are searched, not just the one being edited: a scene can be cut against any topic.
+/// Closest shot start within `tolerance_ms`, using binary search so a long shot list costs
+/// O(log n) per dragged edge. Ties inside the shot list prefer the earlier start.
+fn nearest_shot(shots: &[i64], ms: i64, tolerance_ms: i64) -> Option<i64> {
+    if shots.is_empty() {
+        return None;
+    }
+    let hi = shots.partition_point(|s| *s < ms);
+    let lo = hi.checked_sub(1);
+    let mut best: Option<(i64, i64)> = None;
+    for i in [lo, Some(hi)].into_iter().flatten() {
+        let shot = *shots.get(i)?;
+        let d = (ms - shot).abs();
+        if d <= tolerance_ms && best.is_none_or(|(bd, _)| d <= bd) {
+            best = Some((d, shot));
+        }
+    }
+    best.map(|(_, shot)| shot)
+}
+
 fn snap_edge(app: &FilmcraftApp, layout: &Layout, ms: i64, ignore_id: &str, no_candidates: bool) -> (i64, Option<i64>) {
     let rate = app.session.sequence_rate();
     let Some(fps) = afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0)) else {
@@ -92,6 +120,11 @@ fn snap_edge(app: &FilmcraftApp, layout: &Layout, ms: i64, ignore_id: &str, no_c
     let tolerance_ms = (8_000.0 / layout.pps).max(1.0);
     let playhead = (app.session.playhead().seconds() * 1000.0) as i64;
     let mut candidates = vec![playhead];
+    if !app.ui.review_panel.shots_stale
+        && let Some(shot) = nearest_shot(&app.ui.review_panel.shots, snapped, tolerance_ms as i64)
+    {
+        candidates.insert(1, shot);
+    }
     for a in &app.ui.review_panel.annotations {
         let id = a.get("id").and_then(Value::as_str).unwrap_or("");
         if id == ignore_id {
@@ -291,6 +324,7 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
         })
         .collect();
     let selected = app.ui.review_panel.selected_annotation.clone();
+    let hovered_handle = app.tl.review_hover_handle.clone();
     let header_right = layout.content.min.x;
     // The band (with labels) starts at the panel edge; spans are additionally clipped to the
     // content area so they never paint under the track headers.
@@ -329,6 +363,18 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
             spans_clipped.rect_stroke(rect, 3.0, Stroke::new(if is_selected { 2.0 } else { 1.0 }, color), StrokeKind::Inside);
             if rect.width() > 34.0 {
                 spans_clipped.text(rect.min + vec2(4.0, 1.0), Align2::LEFT_TOP, &label, Tokens::ui(10.0), t.text);
+            }
+            let grips = is_selected || hovered_handle.as_ref().is_some_and(|(id, _)| id == &span.id);
+            if grips && rect.width() >= 12.0 {
+                let (start_handle, end_handle) = handle_rects(rect);
+                let h = rect.height() * 0.6;
+                for grip in [start_handle, end_handle] {
+                    let x = grip.center().x;
+                    for dx in [-1.0_f32, 1.0] {
+                        let x = x + dx;
+                        spans_clipped.line_segment([pos2(x, rect.center().y - h / 2.0), pos2(x, rect.center().y + h / 2.0)], Stroke::new(1.0, t.text));
+                    }
+                }
             }
         }
     }
@@ -523,12 +569,17 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
         return;
     }
     let (hit_band, band, _, shot_band) = split(whole);
-    if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+    app.tl.review_hover_handle = None;
+    if crate::framework::escape_pressed(ui.ctx())
         && let Some(drag) = app.tl.review_drag.as_mut()
     {
         drag.cancelled = true;
         drag.preview = drag.original;
         app.tl.review_snap_x = None;
+    }
+    // A press anywhere disarms the handle; a handle click or drag start below arms it again.
+    if ui.ctx().input(|i| i.pointer.any_pressed()) {
+        app.ui.review_panel.edge_armed = false;
     }
     for hit in hit_spans(app) {
         let Some(rect) = hit_rect(app, layout, hit_band.min.y, &hit, 0.0) else { continue };
@@ -565,20 +616,20 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
                 crate::panels::review::seek_ms(app, span.start_ms);
             }
 
-            // Two narrow handles sit inside the span's own rect, so they cannot steal a click
-            // from a neighbour. They are registered after the body and win their own point.
-            let handle_w = (rect.width() / 3.0).clamp(2.0, 5.0);
-            for (edge, hrect) in [
-                (Edge::Start, Rect::from_min_max(rect.min, pos2(rect.min.x + handle_w, rect.max.y))),
-                (Edge::End, Rect::from_min_max(pos2(rect.max.x - handle_w, rect.min.y), rect.max)),
-            ] {
+            // Two handles stay inside the span's own rect, so they cannot steal a neighbour's click.
+            // They are registered after the body and win their own point.
+            let (start_handle, end_handle) = handle_rects(rect);
+            for (edge, hrect) in [(Edge::Start, start_handle), (Edge::End, end_handle)] {
                 let hid = format!("{id}.{}", edge.as_str());
-                let h = ui.interact(hrect, egui::Id::unique(&hid), Sense::click_and_drag());
+                let h = ui
+                    .interact(hrect, egui::Id::unique(&hid), Sense::click_and_drag())
+                    .on_hover_text(tl!("Drag to retime. Arrow keys nudge one frame, Shift ten."));
                 app.auto.add_response(&hid, &h, &format!("{label} {} handle", edge.as_str()));
+                if h.hovered() || h.dragged() {
+                    app.tl.review_hover_handle = Some((span.id.clone(), edge));
+                }
                 if h.clicked() || h.drag_started() {
-                    crate::panels::review::select_annotation(&mut app.ui.review_panel, &span.id);
-                    app.ui.review_panel.selected_edge = Some(edge.as_str().to_string());
-                    h.request_focus();
+                    crate::panels::review::arm_edge(&mut app.ui.review_panel, &span.id, edge.as_str());
                 }
                 if h.drag_started() {
                     let pointer_ms = (layout.tick_at(ui.ctx().pointer_hover_pos().map_or(rect.center().x, |p| p.x)).seconds() * 1000.0) as i64;
@@ -624,47 +675,59 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
             }
         }
     }
-}
-
-/// Keyboard retime. `[` / `]` and Left / Right move the focused edge one frame; Shift makes it ten.
-/// Brackets have no FilmCraft binding. Arrow keys are the engine's frame-step shortcuts, so while a
-/// handle actually holds focus they are consumed here instead of stepping the playhead.
-pub(crate) fn keyboard(app: &mut FilmcraftApp, ctx: &egui::Context) {
-    if ctx.text_edit_focused() {
-        return;
-    }
-    let Some(id) = app.ui.review_panel.selected_annotation.clone() else { return };
-    let edge = app.ui.review_panel.selected_edge.clone().unwrap_or_else(|| "end".to_string());
-    let handle_focused = app.ui.review_panel.selected_edge.is_some();
-    let (back, forward, large) = ctx.input(|i| {
-        (
-            i.key_pressed(egui::Key::OpenBracket) || (handle_focused && i.key_pressed(egui::Key::ArrowLeft)),
-            i.key_pressed(egui::Key::CloseBracket) || (handle_focused && i.key_pressed(egui::Key::ArrowRight)),
-            i.modifiers.shift,
-        )
-    });
-    if !back && !forward {
-        return;
-    }
-    if handle_focused {
-        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight, pressed: true, .. })));
-    }
-    let frames = if large { 10 } else { 1 };
-    let frames = if back { -frames } else { frames };
-    let cut_dir = app.ui.review_panel.cut_path.trim().to_string();
-    let result = app.session.execute("review.nudgeSpan", serde_json::json!({"cutDir": cut_dir, "id": id, "edge": edge, "frames": frames}));
-    if result.is_ok() {
-        let mut review = std::mem::take(&mut app.ui.review_panel);
-        crate::panels::review::refresh_annotations(app, &mut review);
-        app.ui.review_panel = review;
-    } else if let Err(e) = result {
-        app.ui.status = e.to_string();
+    if app.tl.review_hover_handle.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearest_shot_is_binary_searched_and_tolerance_bounded() {
+        assert_eq!(nearest_shot(&[], 1_000, 100), None);
+        assert_eq!(nearest_shot(&[1_000, 2_000], 1_000, 100), Some(1_000));
+        assert_eq!(nearest_shot(&[1_000, 2_000], 1_400, 500), Some(1_000));
+        assert_eq!(nearest_shot(&[1_000, 2_000], 1_600, 500), Some(2_000));
+        assert_eq!(nearest_shot(&[1_000, 2_000], 1_500, 100), None);
+        assert_eq!(nearest_shot(&[1_000, 2_000], 950, 100), Some(1_000));
+        assert_eq!(nearest_shot(&[1_000, 2_000], 3_000, 100), None);
+        assert_eq!(nearest_shot(&[1_000, 2_000], 2_000, 0), Some(2_000));
+        assert_eq!(nearest_shot(&[1_000, 2_000], 1_999, 0), None);
+    }
+
+    #[test]
+    fn handle_rects_stay_inside_the_span_without_overlapping() {
+        for width in [100.0_f32, 10.0, 2.0] {
+            let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(width, 9.0));
+            let (start, end) = handle_rects(rect);
+            let expected = HANDLE_HIT_W.min(width / 2.0);
+            assert_eq!(start.width(), expected, "start width at {width}");
+            assert_eq!(end.width(), expected, "end width at {width}");
+            assert!(start.min.x >= rect.min.x && start.max.x <= rect.max.x, "start inside at {width}");
+            assert!(end.min.x >= rect.min.x && end.max.x <= rect.max.x, "end inside at {width}");
+            assert!(start.max.x <= end.min.x, "handles do not overlap at {width}");
+        }
+    }
+
+    #[test]
+    fn arrows_nudge_only_while_a_handle_is_armed() {
+        use crate::panels::review::{State, arm_edge, arrows_nudge, select_annotation};
+        let mut s = State::default();
+        assert!(!arrows_nudge(&s), "nothing selected: arrows step the playhead");
+        arm_edge(&mut s, "a1", "end");
+        assert!(arrows_nudge(&s), "a clicked handle captures the arrows");
+        select_annotation(&mut s, "a2");
+        assert!(!arrows_nudge(&s), "selecting any annotation releases them");
+        assert_eq!(s.selected_edge.as_deref(), Some("end"), "the remembered edge only picks which end brackets move");
+        arm_edge(&mut s, "a2", "start");
+        s.edge_armed = false; // what a press elsewhere does
+        assert!(!arrows_nudge(&s));
+        s.edge_armed = true;
+        s.selected_annotation = None;
+        assert!(!arrows_nudge(&s), "no selection: nothing to nudge");
+    }
 
     #[test]
     fn only_the_shot_starts_on_screen_are_selected() {
