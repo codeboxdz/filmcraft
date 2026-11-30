@@ -335,7 +335,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let tracks_area = Rect::from_min_max(pos2(content.min.x, content.min.y + cap_h), content.max);
     let split_y = tracks_area.min.y + (tracks_area.height() - DIVIDER_H) * app.ui.timeline.split;
     // Review annotation lanes take a band above the video tracks; the tracks keep the same split.
-    let band_h = timeline_review::band_height(app).min((tracks_area.height() - DIVIDER_H) * 0.4);
+    // With no cut open there is nothing to show, so the tracks keep their full height.
+    let band_h = if app.ui.review_panel.detail.is_some() { timeline_review::band_height(app).min((tracks_area.height() - DIVIDER_H) * 0.4) } else { 0.0 };
     let band = Rect::from_min_max(pos2(rect.min.x, tracks_area.min.y), pos2(content.max.x, tracks_area.min.y + band_h));
     app.tl.review_band = (band_h > 0.0).then_some(band);
     let video_area = Rect::from_min_max(pos2(rect.min.x, band.max.y), pos2(content.max.x, split_y));
