@@ -561,8 +561,7 @@ mod tests {
         }
         fs::write(&ann_path, serde_json::to_vec(&file).unwrap()).unwrap();
 
-        let mut session = Session::default();
-        session.automation_write_root = Some(root.clone());
+        let mut session = Session { automation_write_root: Some(root.clone()), ..Default::default() };
         let params = json!({"cutDir": cut.to_str().unwrap()});
         let err = export_classification(&mut session, &params).unwrap_err().to_string();
         assert!(err.contains("restricted_vocabulary_unverified"), "{err}");
