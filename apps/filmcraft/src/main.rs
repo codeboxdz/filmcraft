@@ -494,7 +494,7 @@ fn app_creator(
     created: Arc<AtomicBool>,
     session_notice: Option<SessionNotice>,
 ) -> eframe::AppCreator<'static> {
-    let Launch { control_port, control_input_only, files, demo, startup_flag, recover, data_dir, graphics: _ } = launch;
+    let Launch { control_port, control_input_only, files, demo, startup_flag, recover, data_dir, automation_write_root, graphics: _ } = launch;
     Box::new(move |cc| {
         filmcraft_ui_egui::framework::install(&cc.egui_ctx, filmcraft_ui_egui::os_window::app_id())
             .map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
@@ -522,6 +522,7 @@ fn app_creator(
             }),
         );
         let mut session = Session::default();
+        session.automation_write_root = automation_write_root.clone();
         if let Some(dir) = data_dir.clone().or_else(default_data_dir) {
             let mut cfg = AutosaveConfig::new(dir);
             cfg.local_offset = local_offset;

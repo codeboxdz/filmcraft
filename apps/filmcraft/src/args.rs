@@ -19,6 +19,8 @@ Options:
   --no-recover       start without asking about unsaved changes
   --data-dir <dir>   folder for auto-save, crash recovery and logs
                      (also: FILMCRAFT_DATA_DIR)
+  --automation-write-root <dir>  allow engine writes only under this folder
+                     (also: FILMCRAFT_AUTOMATION_WRITE_ROOT)
   --graphics <mode>  start with this graphics mode and keep it: default,
                      dx12 (Windows), low-power (Linux),
                      software (Windows, Linux);
@@ -47,6 +49,8 @@ pub struct Launch {
     pub startup_flag: bool,
     pub recover: Option<bool>,
     pub data_dir: Option<std::path::PathBuf>,
+    /// Explicit allow-root for engine writes to review files.
+    pub automation_write_root: Option<std::path::PathBuf>,
     /// `--graphics <mode>`: start with this graphics mode and keep it (see `graphics.rs`).
     pub graphics: Option<crate::graphics::Mode>,
 }
@@ -71,6 +75,7 @@ pub fn parse(env_control_port: Option<String>, args: impl IntoIterator<Item = Os
         startup_flag: false,
         recover: None,
         data_dir: None,
+        automation_write_root: None,
         graphics: None,
     };
     let (mut help, mut version) = (false, false);
@@ -91,6 +96,9 @@ pub fn parse(env_control_port: Option<String>, args: impl IntoIterator<Item = Os
             "--recover" => l.recover = Some(true),
             "--no-recover" => l.recover = Some(false),
             "--data-dir" => l.data_dir = Some(args.next().map(PathBuf::from).ok_or("--data-dir needs a folder")?),
+            "--automation-write-root" => {
+                l.automation_write_root = Some(args.next().map(PathBuf::from).ok_or("--automation-write-root needs a folder")?);
+            }
             "--graphics" => {
                 let name = args.next().ok_or("--graphics needs a mode: default, dx12, low-power or software")?;
                 l.graphics = Some(graphics_mode(&name.to_string_lossy())?);
@@ -113,6 +121,11 @@ pub fn parse(env_control_port: Option<String>, args: impl IntoIterator<Item = Os
         && let Some(port) = env_control_port.as_deref().map(str::trim).filter(|p| !p.is_empty())
     {
         l.control_port = Some(port.parse().map_err(|_| format!("FILMCRAFT_CONTROL_PORT needs a port number, got `{port}`"))?);
+    }
+    if l.automation_write_root.is_none()
+        && let Some(root) = std::env::var_os("FILMCRAFT_AUTOMATION_WRITE_ROOT")
+    {
+        l.automation_write_root = Some(PathBuf::from(root));
     }
     if l.control_input_only && l.control_port.is_none() {
         return Err("--control-input-only requires --control or FILMCRAFT_CONTROL_PORT".into());
@@ -236,6 +249,7 @@ mod tests {
                 startup_flag: false,
                 recover: None,
                 data_dir: None,
+                automation_write_root: None,
                 graphics: None
             }
         );
@@ -323,5 +337,11 @@ mod tests {
         assert!(parse_args(&["--graphics", "DEFAULT"]).is_err());
         assert!(parse_args(&["--graphics", &"x".repeat(1 << 16)]).is_err());
         assert!(USAGE.contains("--graphics"));
+    }
+    #[test]
+    fn automation_write_root_is_parsed() {
+        assert_eq!(launch(&["--automation-write-root", "/tmp/warncraft-allow"]).automation_write_root, Some(PathBuf::from("/tmp/warncraft-allow")));
+        assert!(parse_args(&["--automation-write-root"]).is_err());
+        assert!(USAGE.contains("--automation-write-root"));
     }
 }
