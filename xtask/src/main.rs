@@ -57,6 +57,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("afif-library", 2),
     ("afif-model", 1),
     ("afif-review", 2),
+    ("afif-export", 3),
     ("codecs", 2),
     ("keyframe", 2),
     ("effects", 2),
