@@ -200,8 +200,8 @@ fn run(cut: PathBuf, duration: f64, job: PeaksJob, started: Instant) {
 /// worker starts and an existing peaks.json is untouched.
 pub fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.generatePeaks";
-    let Some(cut_arg) = p.get("cutDir").and_then(Value::as_str) else { return Err(crate::commands::bad(CMD, "need cutDir")) };
-    let cut = PathBuf::from(cut_arg);
+    let cut = super::write_dir(s, p)?;
+    let cut_arg = cut.to_string_lossy().to_string();
     let proxy = cut.join("review/preview/proxy.mp4");
     if !proxy.is_file() {
         return Err(crate::commands::bad(CMD, "review/preview/proxy.mp4 is missing; generate a proxy first"));

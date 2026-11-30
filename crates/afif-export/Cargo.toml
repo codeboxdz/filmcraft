@@ -1,0 +1,18 @@
+[package]
+name = "afif-export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "L3: classification.json writer (warnwatch.classification/1)."
+
+[lints]
+workspace = true
+
+[dependencies]
+afif-library = { path = "../afif-library" }
+afif-model = { path = "../afif-model" }
+afif-review = { path = "../afif-review" }
+afif-taxonomy = { path = "../afif-taxonomy" }
+serde = { workspace = true }
+serde_json = { workspace = true }

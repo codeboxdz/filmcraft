@@ -29,31 +29,47 @@ fn cut_dir(p: &Value) -> crate::Result<PathBuf> {
     Ok(cut)
 }
 
+/// Write-layer confinement: every engine write that receives a cut directory must stay inside the
+/// explicit automation write root (the `--automation-write-root` / `FILMCRAFT_AUTOMATION_WRITE_ROOT`
+/// value). Reads use [`cut_dir`] and are not confined.
+pub(crate) fn write_dir(s: &Session, p: &Value) -> crate::Result<PathBuf> {
+    let cut = cut_dir(p)?;
+    let Some(root) = s.automation_write_root.as_ref() else {
+        return Err(bad("review", "no automation write root configured"));
+    };
+    let inside = cut.canonicalize().unwrap_or_else(|_| cut.clone()).starts_with(root.canonicalize().unwrap_or_else(|_| root.clone()));
+    if !inside {
+        return Err(bad("review", format!("write refused: {} is outside the automation write root {}", cut.display(), root.display())));
+    }
+    Ok(cut)
+}
+
 /// Read the cut's annotations and the validator's result. A query: writes nothing.
 pub(crate) fn annotations(_s: &mut Session, p: &Value) -> Result<Value> {
     let cut = cut_dir(p)?;
     let now = now_ms();
     let store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.annotations", e.to_string()))?;
     let list = serde_json::to_value(&store.file().annotations).map_err(|e| bad("review.annotations", e.to_string()))?;
-    let issues: Vec<Value> = afif_review::validate::validate(store.file())
-        .into_iter()
-        .map(|i| {
-            json!({
-                "severity": if i.severity == afif_review::validate::Severity::Error { "error" } else { "warning" },
-                "code": i.code,
-                "message": i.message,
-                "annotationId": i.annotation_id,
+    let issues: Vec<Value> =
+        afif_review::validate::validate(store.file(), afif_review::validate::IncludeUnvalidated::No, None, &afif_library::restricted_checker(&cut))
+            .into_iter()
+            .map(|i| {
+                json!({
+                    "severity": if i.severity == afif_review::validate::Severity::Error { "error" } else { "warning" },
+                    "code": i.code,
+                    "message": i.message,
+                    "annotationId": i.annotation_id,
+                })
             })
-        })
-        .collect();
+            .collect();
     Ok(json!({"annotations": list, "issues": issues}))
 }
 
 /// Edit one annotation's topic, text, tags or modality. One `update` history op, validated by the
 /// store's patch rules (≤140-char description, closed tag list, F5 locale template).
-pub(crate) fn update_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn update_annotation(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.updateAnnotation";
-    let cut = cut_dir(p)?;
+    let cut = write_dir(s, p)?;
     let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
         return Err(bad(CMD, "need id: the annotation to edit"));
     };
@@ -84,9 +100,9 @@ pub(crate) fn update_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Set the workflow state. Warnwatch allows any valid state from any state; invalid states refused.
-pub(crate) fn set_state(_s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn set_state(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.setState";
-    let cut = cut_dir(p)?;
+    let cut = write_dir(s, p)?;
     let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Err(bad(CMD, "need id")) };
     let Some(text) = p.get("state").and_then(Value::as_str) else { return Err(bad(CMD, "need state")) };
     let Some(state) = afif_model::annotations::State::parse(text) else {
@@ -101,9 +117,9 @@ pub(crate) fn set_state(_s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Delete one annotation. The store's delete history line keeps `before`, so the evidence is not
 /// lost and undo restores the whole annotation.
-pub(crate) fn delete_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn delete_annotation(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.deleteAnnotation";
-    let cut = cut_dir(p)?;
+    let cut = write_dir(s, p)?;
     let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return Err(bad(CMD, "need id")) };
     let now = now_ms();
     let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
@@ -113,8 +129,8 @@ pub(crate) fn delete_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Undo the newest annotation change, through the store's own history.
-pub(crate) fn undo(_s: &mut Session, p: &Value) -> Result<Value> {
-    let cut = cut_dir(p)?;
+pub(crate) fn undo(s: &mut Session, p: &Value) -> Result<Value> {
+    let cut = write_dir(s, p)?;
     let now = now_ms();
     let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.undo", e.to_string()))?;
     let out = store.undo(now).map_err(|e| bad("review.undo", e.to_string()))?;
@@ -122,8 +138,8 @@ pub(crate) fn undo(_s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Redo the newest undone annotation change.
-pub(crate) fn redo(_s: &mut Session, p: &Value) -> Result<Value> {
-    let cut = cut_dir(p)?;
+pub(crate) fn redo(s: &mut Session, p: &Value) -> Result<Value> {
+    let cut = write_dir(s, p)?;
     let now = now_ms();
     let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.redo", e.to_string()))?;
     let out = store.redo(now).map_err(|e| bad("review.redo", e.to_string()))?;
@@ -175,7 +191,7 @@ fn snapped_span(s: &Session, start_ms: i64, end_ms: i64) -> crate::Result<[i64; 
 
 fn set_span_impl(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.setSpan";
-    let cut = cut_dir(p)?;
+    let cut = write_dir(s, p)?;
     let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
         return Err(bad(CMD, "need id: the annotation to retime"));
     };
@@ -199,7 +215,7 @@ pub(crate) fn set_span(s: &mut Session, p: &Value) -> Result<Value> {
 /// Move one edge (or both) by whole frames, then go through the same one-step write.
 pub(crate) fn nudge_span(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.nudgeSpan";
-    let cut = cut_dir(p)?;
+    let cut = write_dir(s, p)?;
     let Some(id) = p.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
         return Err(bad(CMD, "need id: the annotation to nudge"));
     };
@@ -228,9 +244,9 @@ pub(crate) fn nudge_span(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Create one annotation from a review-list hit. One topic, the hit's span, and a `hit:` evidence
 /// ref that survives pipeline re-runs (the pipeline's carry-over id is never re-minted).
-pub(crate) fn make_annotation(_s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn make_annotation(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.makeAnnotation";
-    let cut = cut_dir(p)?;
+    let cut = write_dir(s, p)?;
     let Some(hit_id) = p.get("hitRef").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
         return Err(bad(CMD, "need hitRef: a hit group's durable id, e.g. hit_1234abcd"));
     };
@@ -519,4 +535,73 @@ mod tests {
         assert!(issues["issues"].is_array(), "the validator result is inline");
         fs::remove_dir_all(&root).unwrap();
     }
+}
+
+#[cfg(test)]
+mod write_guard_tests {
+    use super::write_dir;
+    use crate::Session;
+    use serde_json::json;
+
+    #[test]
+    fn a_write_path_under_test_vision_is_refused() {
+        let session = Session::default();
+        let params = json!({"cutDir": "/home/sero/Documents/test-vision/fr-stranger-things-s01e04-fr-stranger-things-s01e04"});
+        let err = write_dir(&session, &params).unwrap_err().to_string();
+        assert!(err.contains("outside the automation write root"), "{err}");
+    }
+}
+
+fn issue_json(issues: &[afif_review::validate::Issue]) -> Vec<Value> {
+    issues
+        .iter()
+        .map(|i| {
+            json!({
+                "severity": if i.severity == afif_review::validate::Severity::Error { "error" } else { "warning" },
+                "code": i.code,
+                "message": i.message,
+                "annotationId": i.annotation_id,
+            })
+        })
+        .collect()
+}
+
+fn export_include(p: &Value) -> afif_review::validate::IncludeUnvalidated {
+    if p.get("includeUnvalidated").and_then(Value::as_bool) == Some(true) {
+        afif_review::validate::IncludeUnvalidated::AsDraft
+    } else {
+        afif_review::validate::IncludeUnvalidated::No
+    }
+}
+
+/// Preflight for `classification.json`: reads only, no file written.
+pub(crate) fn validate_export(s: &mut Session, p: &Value) -> Result<Value> {
+    let cut = write_dir(s, p)?;
+    let store = AnnotationStore::load(&cut, now_ms()).map_err(|e| bad("review.validate", e.to_string()))?;
+    let locale = afif_library::load_cut_detail(&cut).summary.language;
+    let restricted = afif_library::restricted_checker(&cut);
+    let issues = afif_review::validate::validate(store.file(), export_include(p), locale.as_deref(), &restricted);
+    Ok(json!({"issues": issue_json(&issues)}))
+}
+
+/// Export `classification.json`. The only file written is `<cut>/classification.json`.
+pub(crate) fn export_classification(s: &mut Session, p: &Value) -> Result<Value> {
+    let cut = write_dir(s, p)?;
+    let Some(locale) = afif_library::load_cut_detail(&cut).summary.language else {
+        return Err(bad("review.exportClassification", "cannot determine the cut locale: no verified audio/derived/hits.json"));
+    };
+    let now = now_ms();
+    let store = AnnotationStore::load(&cut, now).map_err(|e| bad("review.exportClassification", e.to_string()))?;
+    let include = export_include(p);
+    let restricted = afif_library::restricted_checker(&cut);
+    let issues = afif_review::validate::validate(store.file(), include, Some(&locale), &restricted);
+    let issue_values = issue_json(&issues);
+    let errors: Vec<&Value> = issue_values.iter().filter(|i| i["severity"] == "error").collect();
+    if !errors.is_empty() && p.get("force").and_then(Value::as_bool) != Some(true) {
+        return Err(bad("review.exportClassification", errors.iter().map(|i| format!("[{}] {}", i["code"], i["message"])).collect::<Vec<_>>().join("; ")));
+    }
+    let out = afif_export::build(store.file(), include, &locale, now);
+    let path = cut.join("classification.json");
+    afif_export::write_atomic(&path, &out).map_err(|e| bad("review.exportClassification", e))?;
+    Ok(json!({"path": path.to_string_lossy(), "exported": out.events.len(), "issues": issue_values}))
 }

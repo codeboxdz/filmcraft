@@ -311,7 +311,7 @@ fn run(plan: Plan, job: ShotsJob, started: Instant) {
 /// failure no worker starts and an existing shots.json is untouched.
 pub fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.generateShots";
-    let cut = cut_dir(p)?;
+    let cut = super::write_dir(s, p)?;
     let proxy = cut.join(PROXY);
     if !proxy.is_file() {
         return Err(bad(CMD, "review/preview/proxy.mp4 is missing; generate a proxy first"));

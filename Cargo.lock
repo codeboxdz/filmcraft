@@ -152,6 +152,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "afif-export"
+version = "0.20.1"
+dependencies = [
+ "afif-library",
+ "afif-model",
+ "afif-review",
+ "afif-taxonomy",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "afif-library"
 version = "0.20.1"
 dependencies = [
@@ -174,11 +186,13 @@ dependencies = [
 name = "afif-review"
 version = "0.20.1"
 dependencies = [
+ "afif-library",
  "afif-model",
  "afif-taxonomy",
  "afif-time",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -3057,6 +3071,8 @@ dependencies = [
 name = "filmcraft-engine"
 version = "0.20.1"
 dependencies = [
+ "afif-export",
+ "afif-library",
  "afif-model",
  "afif-review",
  "afif-taxonomy",

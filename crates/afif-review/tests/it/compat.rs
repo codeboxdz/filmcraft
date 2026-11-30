@@ -50,7 +50,12 @@ fn loads_real_warnwatch_annotations_and_round_trips() -> Result<(), Box<dyn std:
     assert_eq!(store.file().cut, store2.file().cut);
 
     // Validate should not crash and should return issues as data.
-    let issues = afif_review::validate::validate(store2.file());
+    let issues = afif_review::validate::validate(
+        store2.file(),
+        afif_review::validate::IncludeUnvalidated::No,
+        Some("fr"),
+        &afif_library::RestrictedChecker::unverified(),
+    );
     let _ = issues.len();
 
     let _ = fs::remove_dir_all(&dir);

@@ -21,6 +21,7 @@ pub mod cut;
 pub mod events;
 pub mod gate;
 pub mod hits;
+pub mod restricted;
 pub mod scan;
 pub mod status;
 
@@ -30,6 +31,7 @@ pub use cut::{CutDetail, Peaks, PreviewFiles, QualityInfo, load_cut_detail};
 pub use events::{Event, EventsLayer};
 pub use gate::{GateError, Verified};
 pub use hits::{HitGroup, HitsLayer, LocatedSpan, MASK};
+pub use restricted::{RestrictedChecker, restricted_checker};
 pub use scan::{CutSummary, DerivedState, LibraryScan, PendingCut, scan_library};
 pub use status::{StageRecord, read_status};
 pub use util::CutPath;
