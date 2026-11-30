@@ -1,0 +1,303 @@
+[
+  {
+    "id": "evt_8edb71ec",
+    "topic": "language.profanity",
+    "severity": 1,
+    "start_ms": 147460,
+    "end_ms": 147700,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 1), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_ad949c37"
+    ]
+  },
+  {
+    "id": "evt_4f742889",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 207750,
+    "end_ms": 211570,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_7628fa61"
+    ]
+  },
+  {
+    "id": "evt_37cc77fc",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 264590,
+    "end_ms": 265010,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_64965b89"
+    ]
+  },
+  {
+    "id": "evt_62bc3a46",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 328610,
+    "end_ms": 329310,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_1414c95a"
+    ]
+  },
+  {
+    "id": "evt_6274650d",
+    "topic": "language.profanity",
+    "severity": 3,
+    "start_ms": 669600,
+    "end_ms": 670160,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 3), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_dae1f3fa"
+    ]
+  },
+  {
+    "id": "evt_c0d493c9",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 736920,
+    "end_ms": 737360,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_86e02477"
+    ]
+  },
+  {
+    "id": "evt_533ee0cd",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 827590,
+    "end_ms": 828090,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_3012c631"
+    ]
+  },
+  {
+    "id": "evt_37dcb4fb",
+    "topic": "language.slurs_hate",
+    "severity": 4,
+    "start_ms": 1074580,
+    "end_ms": 1076040,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Strong slurs (tier 4), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_32871871"
+    ]
+  },
+  {
+    "id": "evt_2a2d16c1",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 1377800,
+    "end_ms": 1377980,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_b03b6784"
+    ]
+  },
+  {
+    "id": "evt_b8a7d877",
+    "topic": "language.profanity",
+    "severity": 3,
+    "start_ms": 1482710,
+    "end_ms": 1483510,
+    "modality": "audio",
+    "tags": [],
+    "count": 2,
+    "description": "Profanity (tier 3), 2 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_f0eafb14"
+    ]
+  },
+  {
+    "id": "evt_04350aac",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 1848140,
+    "end_ms": 1877800,
+    "modality": "audio",
+    "tags": [],
+    "count": 3,
+    "description": "Profanity (tier 2), 3 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_e35ecd22",
+      "hit_f13715e1"
+    ]
+  },
+  {
+    "id": "evt_01baf4fd",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 2031600,
+    "end_ms": 2033270,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_2ec085ba"
+    ]
+  },
+  {
+    "id": "evt_37bc47a2",
+    "topic": "language.profanity",
+    "severity": 2,
+    "start_ms": 2104570,
+    "end_ms": 2104830,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 2), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_cbcc768c"
+    ]
+  },
+  {
+    "id": "evt_9ae0242d",
+    "topic": "language.profanity",
+    "severity": 3,
+    "start_ms": 2559940,
+    "end_ms": 2560360,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 3), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_b73bbcd5"
+    ]
+  },
+  {
+    "id": "evt_345cea55",
+    "topic": "language.profanity",
+    "severity": 1,
+    "start_ms": 2748330,
+    "end_ms": 2748810,
+    "modality": "audio",
+    "tags": [],
+    "count": 1,
+    "description": "Profanity (tier 1), 1 occurrences.",
+    "source": "ai",
+    "model": "openai-whisper:ensemble(4 runs)+silero-vad+word-tier",
+    "confidence": null,
+    "status": "draft",
+    "taxonomy_version": "0.2",
+    "rubric_version": "0.2.1",
+    "hit_ids": [
+      "hit_3c7340aa"
+    ]
+  }
+]

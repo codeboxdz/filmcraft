@@ -1,0 +1,201 @@
+{
+ "lang": "en",
+ "wordlist": "seed-from-dialogue_branch.py:7bc4e57c64",
+ "wordlist_file": "/home/sero/Documents/test-vision/wordlists/en.json",
+ "taxonomy_version": "0.2",
+ "rubric_version": "0.2.1",
+ "ids_rev": 1,
+ "groups": [
+  {
+   "id": "hit_9960806c",
+   "category": "blasphemy",
+   "start": 27.0,
+   "end": 86.98,
+   "tier": 2,
+   "seg_start": 27.0,
+   "seg_end": 86.98,
+   "count": 2,
+   "agree": "1/3",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "segment",
+   "timing_untrusted": true,
+   "flags": [
+    "long_short_segment",
+    "repeat_far"
+   ],
+   "status": "suspect",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.my_god"
+   ],
+   "text": {
+    "novad": "Oh, my God."
+   },
+   "locate": "not_found",
+   "notes": [
+    "no cue within 6 s"
+   ],
+   "sub_state": "silent",
+   "review": "yes"
+  },
+  {
+   "id": "hit_f9e8ed78",
+   "category": "blasphemy",
+   "start": 111.69,
+   "end": 112.07,
+   "tier": 1,
+   "seg_start": 109.39,
+   "seg_end": 116.82,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.jesus"
+   ],
+   "text": {
+    "turbo": "is it what if it's the demogorgon oh jesus we're so screwed if it's the demogorgon it's not the",
+    "novad": "oh jesus we're so screwed if it's the demogorgon it's not the demogorgon an army of trouble that's",
+    "large-v3": "Oh, Jesus, we're so screwed if it's the Demogorgon."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.jesus",
+     "word": "jesus",
+     "start": 111.69,
+     "end": 112.07,
+     "prob": 0.489
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 111.3,
+     "end": 114.35,
+     "word": "jesus",
+     "entry": "en.blas.jesus",
+     "text": "Oh, Jesus, we're so screwed if it's the Demogorgon."
+    }
+   ]
+  },
+  {
+   "id": "hit_d8ef61bf",
+   "category": "profanity",
+   "start": 142.09,
+   "end": 142.55,
+   "tier": 2,
+   "seg_start": 140.65,
+   "seg_end": 142.84,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.shit_stem"
+   ],
+   "text": {
+    "large-v3": "We're in deep shit!",
+    "turbo": "We're in deep shit!",
+    "novad": "We're a deep shit."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.shit_stem",
+     "word": "shit",
+     "start": 142.09,
+     "end": 142.55,
+     "prob": 0.89
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 141.87,
+     "end": 143.33,
+     "word": "shit",
+     "entry": "en.prof.shit_stem",
+     "text": "We're in deep shit. Will, your action!"
+    }
+   ]
+  },
+  {
+   "id": "hit_4c87cdb9",
+   "category": "profanity",
+   "start": 148.11,
+   "end": 148.37,
+   "tier": 3,
+   "seg_start": 147.65,
+   "seg_end": 149.65,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.pussy"
+   ],
+   "text": {
+    "turbo": "Don't be a pussy!",
+    "novad": "Don't be a pussy. Fireball him.",
+    "large-v3": "Don't be a pussy!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.pussy",
+     "word": "pussy",
+     "start": 148.11,
+     "end": 148.37,
+     "prob": 0.99
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 148.09,
+     "end": 150.63,
+     "word": "pussy",
+     "entry": "en.prof.pussy",
+     "text": "Don't be a pussy. Fireball him! Cast Protection."
+    }
+   ]
+  }
+ ]
+}

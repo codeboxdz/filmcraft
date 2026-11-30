@@ -1,0 +1,33 @@
+{
+  "format": "warnwatch.edits/1",
+  "edits": [
+    {
+      "id": "edt_1795695833063_3d04554",
+      "annotation_id": "ann_1795695755497_1da92676",
+      "linked_annotation_ids": [],
+      "operation": "replace",
+      "span_ms": [
+        2079786,
+        2084708
+      ],
+      "targets": [],
+      "replacement": {
+        "prompt": "replace the content of the rectangle (external VACE patcher)",
+        "asset_id": null,
+        "seed": null
+      },
+      "seed_ms": null,
+      "seed_state": "none",
+      "overrides": [],
+      "tracking": "none",
+      "rect": null,
+      "state": "draft",
+      "run_id": "run_202630703_122411",
+      "result_run": null,
+      "review": null,
+      "created_ms": 1795695833063,
+      "updated_ms": 1795695978923
+    }
+  ],
+  "updated_ms": 1795695978923
+}

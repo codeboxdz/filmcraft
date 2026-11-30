@@ -1,0 +1,802 @@
+{
+ "lang": "fr",
+ "wordlist": "seed-from-dialogue_branch.py:daa4851b45",
+ "wordlist_file": "/home/sero/Documents/test-vision/wordlists/fr.json",
+ "taxonomy_version": "0.2",
+ "rubric_version": "0.2.1",
+ "runs": [
+  "fc",
+  "dm",
+  "turbo",
+  "novad"
+ ],
+ "locate_model": "large-v3",
+ "ids_rev": 1,
+ "subtitle": {
+  "file": "Stranger.Things.S01E01.fr.cc.srt",
+  "sha256": "8a6363a0e1dfe2c177e0a2cae132ba754e1c723c26db1e20ab1627ad9e5033eb",
+  "cues_sha256": "a37b989350ff35d9eab366797a0b1345368a984cb62d76655974af1cf98c929b",
+  "role": "primary",
+  "used": true,
+  "kind": "sdh",
+  "offset_s": -0.025,
+  "scale": 0.999987,
+  "text_match_ratio": 0.691,
+  "median_abs_resid_s": 0.214,
+  "source_note": "opensubtitles 13404001, uploader ichi131, fr.cc",
+  "why": ""
+ },
+ "groups": [
+  {
+   "id": "hit_ad949c37",
+   "category": "profanity",
+   "start": 147.46,
+   "end": 147.7,
+   "tier": 1,
+   "seg_start": 145.92,
+   "seg_end": 147.83,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.merde"
+   ],
+   "text": {
+    "novad": "On est trop dans la merde",
+    "fc": "On est trop dans la merde !",
+    "dm": "On est trop dans la merde !",
+    "turbo": "On est trop dans la merde !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.merde",
+     "word": "merde",
+     "start": 147.46,
+     "end": 147.7,
+     "prob": 0.961
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 146.91,
+     "end": 148.37,
+     "word": "merde",
+     "entry": "fr.prof.merde",
+     "text": "C'est la merde.  Un sort, Will !"
+    }
+   ]
+  },
+  {
+   "id": "hit_7628fa61",
+   "category": "profanity",
+   "start": 207.75,
+   "end": 211.57,
+   "tier": 2,
+   "seg_start": 207.75,
+   "seg_end": 211.57,
+   "count": 1,
+   "agree": "1/4",
+   "found_by": [
+    "turbo"
+   ],
+   "timing": "segment",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "suspect",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.putain_stem"
+   ],
+   "text": {
+    "turbo": "Ah, allez-y, putain-c'était ici, t'y réveille !"
+   },
+   "locate": "not_found",
+   "notes": [
+    "a cue is there but lacks the word"
+   ],
+   "sub_state": "lacks",
+   "review": "yes"
+  },
+  {
+   "id": "hit_64965b89",
+   "category": "profanity",
+   "start": 264.59,
+   "end": 265.01,
+   "tier": 2,
+   "seg_start": 261.55,
+   "seg_end": 265.05,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.conne"
+   ],
+   "text": {
+    "dm": "Ça a toujours été une grosse conne.",
+    "turbo": "Ça a toujours été une grosse conne.",
+    "novad": "Ça a toujours été une grosse conne !",
+    "fc": "Ça a toujours été une grosse conne."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.conne",
+     "word": "conne",
+     "start": 264.59,
+     "end": 265.01,
+     "prob": 0.971
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 261.98,
+     "end": 265.07,
+     "word": "conne",
+     "entry": "fr.prof.conne",
+     "text": "Elle devient conne.  Elle l'a toujours été."
+    }
+   ]
+  },
+  {
+   "id": "hit_1414c95a",
+   "category": "profanity",
+   "start": 328.61,
+   "end": 329.31,
+   "tier": 2,
+   "seg_start": 327.55,
+   "seg_end": 329.55,
+   "count": 1,
+   "agree": "2/4",
+   "found_by": [
+    "fc",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.enfoire_stem"
+   ],
+   "text": {
+    "fc": "Un espèce d'enfoiré !",
+    "turbo": "Peu de l'enfoiré !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.enfoire_stem",
+     "word": "enfoiré",
+     "start": 328.61,
+     "end": 329.31,
+     "prob": 0.979
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 328.13,
+     "end": 329.67,
+     "word": "enfoiré",
+     "entry": "fr.prof.enfoire_stem",
+     "text": "Espèce d'enfoiré."
+    }
+   ]
+  },
+  {
+   "id": "hit_dae1f3fa",
+   "category": "profanity",
+   "start": 669.6,
+   "end": 670.16,
+   "tier": 3,
+   "seg_start": 668.68,
+   "seg_end": 671.05,
+   "count": 1,
+   "agree": "2/4",
+   "found_by": [
+    "fc",
+    "novad"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.bordel_stem"
+   ],
+   "text": {
+    "novad": "Elles sont passées où, bordel ?",
+    "fc": "Ils sont passés où, bordel ?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.bordel_stem",
+     "word": "bordel",
+     "start": 669.6,
+     "end": 670.16,
+     "prob": 0.895
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 669.05,
+     "end": 671.05,
+     "word": "bordel",
+     "entry": "fr.prof.bordel_stem",
+     "text": "Elles sont passées où, bordel ?"
+    }
+   ]
+  },
+  {
+   "id": "hit_86e02477",
+   "category": "profanity",
+   "start": 736.92,
+   "end": 737.36,
+   "tier": 2,
+   "seg_start": 737.0,
+   "seg_end": 738.03,
+   "count": 1,
+   "agree": "2/4",
+   "found_by": [
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.putain_stem"
+   ],
+   "text": {
+    "novad": "Putain, tu fais quoi ?",
+    "turbo": "Putain, tu fais quoi ?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.putain_stem",
+     "word": "putain",
+     "start": 736.92,
+     "end": 737.36,
+     "prob": 0.852
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 735.45,
+     "end": 737.49,
+     "word": "putain",
+     "entry": "fr.prof.putain_stem",
+     "text": "Ah, bonjour, Joyce.  Putain !"
+    }
+   ]
+  },
+  {
+   "id": "hit_3012c631",
+   "category": "profanity",
+   "start": 827.59,
+   "end": 828.09,
+   "tier": 2,
+   "seg_start": 826.45,
+   "seg_end": 828.45,
+   "count": 1,
+   "agree": "2/4",
+   "found_by": [
+    "dm",
+    "fc"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.connard_stem"
+   ],
+   "text": {
+    "fc": "Bande de connards.",
+    "dm": "Bande de connards."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.connard_stem",
+     "word": "connards",
+     "start": 827.59,
+     "end": 828.09,
+     "prob": 0.959
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 826.91,
+     "end": 829.79,
+     "word": "connards",
+     "entry": "fr.prof.connard_stem",
+     "text": "Bande de connards.    Je trouve ça cool."
+    }
+   ]
+  },
+  {
+   "id": "hit_b03b6784",
+   "category": "profanity",
+   "start": 1377.8,
+   "end": 1377.98,
+   "tier": 2,
+   "seg_start": 1374.2,
+   "seg_end": 1379.2,
+   "count": 1,
+   "agree": "1/4",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.putain_stem"
+   ],
+   "text": {
+    "novad": "Putain, qu'est-ce que t'as ?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.putain_stem",
+     "word": "putain",
+     "start": 1377.8,
+     "end": 1377.98,
+     "prob": 0.864
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1376.96,
+     "end": 1378.62,
+     "word": "putain",
+     "entry": "fr.prof.putain_stem",
+     "text": "Putain, qu'est-ce que t'as ?"
+    }
+   ]
+  },
+  {
+   "id": "hit_f0eafb14",
+   "category": "profanity",
+   "start": 1482.71,
+   "end": 1483.51,
+   "tier": 3,
+   "seg_start": 1480.95,
+   "seg_end": 1484.34,
+   "count": 2,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.bordel_stem",
+    "fr.prof.merde"
+   ],
+   "text": {
+    "turbo": "Un seul à la fois, bordel de merde",
+    "novad": "Un seul à la fois, bordel de merde !",
+    "fc": "Un seul, à la fois, bordel de merde.",
+    "dm": "Un seul, à la fois, bordel de merde."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.bordel_stem",
+     "word": "bordel",
+     "start": 1482.71,
+     "end": 1483.19,
+     "prob": 0.98
+    },
+    {
+     "entry": "fr.prof.merde",
+     "word": "merde",
+     "start": 1483.29,
+     "end": 1483.51,
+     "prob": 0.983
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1481.06,
+     "end": 1484.44,
+     "word": "bordel",
+     "entry": "fr.prof.bordel_stem",
+     "text": "Un seul à la fois, bordel de merde. Toi."
+    },
+    {
+     "start": 1481.06,
+     "end": 1484.44,
+     "word": "merde",
+     "entry": "fr.prof.merde",
+     "text": "Un seul à la fois, bordel de merde. Toi."
+    }
+   ]
+  },
+  {
+   "id": "hit_e35ecd22",
+   "category": "profanity",
+   "start": 1848.14,
+   "end": 1848.74,
+   "tier": 2,
+   "seg_start": 1847.7,
+   "seg_end": 1849.07,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.connasse_stem"
+   ],
+   "text": {
+    "novad": "Connasse !",
+    "fc": "Connasse !",
+    "dm": "Connasse !",
+    "turbo": "Connasse !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.connasse_stem",
+     "word": "connasse",
+     "start": 1848.14,
+     "end": 1848.74,
+     "prob": 0.716
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1847.76,
+     "end": 1849.34,
+     "word": "connasse",
+     "entry": "fr.prof.connasse_stem",
+     "text": "Connasse !    Maman."
+    }
+   ]
+  },
+  {
+   "id": "hit_f13715e1",
+   "category": "profanity",
+   "start": 1876.3,
+   "end": 1877.8,
+   "tier": 2,
+   "seg_start": 1876.8,
+   "seg_end": 1878.48,
+   "count": 2,
+   "agree": "1/4",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.putain_stem"
+   ],
+   "text": {
+    "novad": "Putain ! Putain !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.putain_stem",
+     "word": "putain",
+     "start": 1876.3,
+     "end": 1877.22,
+     "prob": 0.84
+    },
+    {
+     "entry": "fr.prof.putain_stem",
+     "word": "putain",
+     "start": 1877.28,
+     "end": 1877.8,
+     "prob": 0.942
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1876.99,
+     "end": 1878.74,
+     "word": "putain",
+     "entry": "fr.prof.putain_stem",
+     "text": "Putain ! -"
+    }
+   ]
+  },
+  {
+   "id": "hit_2ec085ba",
+   "category": "profanity",
+   "start": 2031.6,
+   "end": 2033.27,
+   "tier": 2,
+   "seg_start": 2007.34,
+   "seg_end": 2033.66,
+   "count": 1,
+   "agree": "1/4",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "cue",
+   "timing_untrusted": false,
+   "flags": [
+    "long_short_segment"
+   ],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.putain_stem"
+   ],
+   "text": {
+    "novad": "Eh ! Putain !"
+   },
+   "locate": "not_found",
+   "notes": [
+    "timing from the subtitle cue (the segment window was wide)"
+   ],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2031.6,
+     "end": 2033.27,
+     "word": "putain",
+     "entry": "fr.prof.putain_stem",
+     "text": "Hé !  Putain !"
+    }
+   ]
+  },
+  {
+   "id": "hit_cbcc768c",
+   "category": "profanity",
+   "start": 2104.57,
+   "end": 2104.83,
+   "tier": 2,
+   "seg_start": 2103.65,
+   "seg_end": 2105.91,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.con"
+   ],
+   "text": {
+    "turbo": "Son nouveau petit copain ! T'es trop con quand tu t'y mets, Mike !",
+    "fc": "T'es trop con quand tu t'y mets, Mike !",
+    "dm": "T'es trop con quand tu t'y mets Mike !",
+    "novad": "T'es trop con quand tu t'y mets, Mike !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.con",
+     "word": "con",
+     "start": 2104.57,
+     "end": 2104.83,
+     "prob": 0.985
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2103.26,
+     "end": 2105.72,
+     "word": "con",
+     "entry": "fr.prof.con",
+     "text": "Son nouveau copain.  T'es trop con, Mike !"
+    }
+   ]
+  },
+  {
+   "id": "hit_b73bbcd5",
+   "category": "profanity",
+   "start": 2559.94,
+   "end": 2560.36,
+   "tier": 3,
+   "seg_start": 2558.78,
+   "seg_end": 2561.38,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.salope"
+   ],
+   "text": {
+    "novad": "Tu veux dire que toi, t'es pas une salope ?",
+    "fc": "Tu veux dire que toi, t'es pas une salope ?",
+    "dm": "Tu veux dire que toi, t'es pas une salope ?",
+    "turbo": "Tu veux dire que toi, t'es pas une salope ?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.salope",
+     "word": "salope",
+     "start": 2559.94,
+     "end": 2560.36,
+     "prob": 0.998
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2559.08,
+     "end": 2562.63,
+     "word": "salope",
+     "entry": "fr.prof.salope",
+     "text": "Tu dis que toi, t'es pas une salope ?  J'ai pas dit ça."
+    }
+   ]
+  },
+  {
+   "id": "hit_3c7340aa",
+   "category": "profanity",
+   "start": 2748.33,
+   "end": 2748.81,
+   "tier": 1,
+   "seg_start": 2748.15,
+   "seg_end": 2751.25,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.ta_gueule"
+   ],
+   "text": {
+    "fc": "Ta gueule, Dustin !",
+    "dm": "Ta gueule, Dustin ! Trouvez ta main là, ou ce qu'on veut !",
+    "novad": "Ta gueule, Dustin !",
+    "turbo": "Ta gueule, Dustin !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.ta_gueule",
+     "word": "ta gueule",
+     "start": 2748.33,
+     "end": 2748.81,
+     "prob": 0.862
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2746.47,
+     "end": 2749.31,
+     "word": "ta gueule",
+     "entry": "fr.prof.ta_gueule",
+     "text": "Sans armes, rien pour se défendre.  Ta gueule, Dustin."
+    }
+   ]
+  }
+ ]
+}

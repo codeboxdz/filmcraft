@@ -1,0 +1,185 @@
+{
+  "format": "warnwatch.annotations/1",
+  "cut": "fr-stranger-things-s01e04-fr-stranger-things-s01e04",
+  "taxonomy_version": "0.2",
+  "annotations": [
+    {
+      "id": "ann_1795695302946_3863175b",
+      "cut": "fr-stranger-things-s01e04-fr-stranger-things-s01e04",
+      "span_ms": [
+        825325,
+        826576
+      ],
+      "global": false,
+      "topic": {
+        "slug": "language.profanity",
+        "tier": 1,
+        "count": 2
+      },
+      "evidence": [
+        "hit:hit_288dc9c1"
+      ],
+      "evidence_changed": false,
+      "description": {
+        "en": null,
+        "fr": "Jurons et langage grossier"
+      },
+      "detail": {
+        "en": null,
+        "fr": null
+      },
+      "counterpart": null,
+      "modality": "audio",
+      "modality_override": false,
+      "state": "draft",
+      "created_ms": 1795695302946,
+      "updated_ms": 1795695354097,
+      "reviewed_ms": null,
+      "created_by": "owner",
+      "reviewed_by": null,
+      "tags": []
+    },
+    {
+      "id": "ann_1795695369977_3a44be33",
+      "cut": "fr-stranger-things-s01e04-fr-stranger-things-s01e04",
+      "span_ms": [
+        826993,
+        827994
+      ],
+      "global": false,
+      "topic": {
+        "slug": "language.profanity",
+        "tier": 1
+      },
+      "evidence": [],
+      "evidence_changed": false,
+      "description": {
+        "en": null,
+        "fr": "Jurons et langage grossier"
+      },
+      "detail": {
+        "en": null,
+        "fr": null
+      },
+      "counterpart": null,
+      "modality": "audio",
+      "modality_override": false,
+      "state": "draft",
+      "created_ms": 1795695369977,
+      "updated_ms": 1795695386827,
+      "reviewed_ms": null,
+      "created_by": "owner",
+      "reviewed_by": null,
+      "tags": []
+    },
+    {
+      "id": "ann_1795695529034_2137770",
+      "cut": "fr-stranger-things-s01e04-fr-stranger-things-s01e04",
+      "span_ms": [
+        842290,
+        844730
+      ],
+      "global": false,
+      "topic": {
+        "slug": "language.profanity",
+        "tier": 1,
+        "count": 1
+      },
+      "evidence": [
+        "hit:hit_0541fb5a"
+      ],
+      "evidence_changed": false,
+      "description": {
+        "en": null,
+        "fr": "Jurons et langage grossier"
+      },
+      "detail": {
+        "en": null,
+        "fr": null
+      },
+      "counterpart": null,
+      "modality": "audio",
+      "modality_override": false,
+      "state": "draft",
+      "created_ms": 1795695529034,
+      "updated_ms": 1795695529034,
+      "reviewed_ms": null,
+      "created_by": "owner",
+      "reviewed_by": null,
+      "tags": []
+    },
+    {
+      "id": "ann_1795695575258_f66238b",
+      "cut": "fr-stranger-things-s01e04-fr-stranger-things-s01e04",
+      "span_ms": [
+        2169993,
+        2170610
+      ],
+      "global": false,
+      "topic": {
+        "slug": "language.profanity",
+        "tier": 1,
+        "count": 1
+      },
+      "evidence": [
+        "hit:hit_3981cbcb"
+      ],
+      "evidence_changed": false,
+      "description": {
+        "en": null,
+        "fr": "Jurons et langage grossier"
+      },
+      "detail": {
+        "en": null,
+        "fr": null
+      },
+      "counterpart": null,
+      "modality": "audio",
+      "modality_override": false,
+      "state": "draft",
+      "created_ms": 1795695575258,
+      "updated_ms": 1795695690651,
+      "reviewed_ms": null,
+      "created_by": "owner",
+      "reviewed_by": null,
+      "tags": []
+    },
+    {
+      "id": "ann_1795695755497_1da92676",
+      "cut": "fr-stranger-things-s01e04-fr-stranger-things-s01e04",
+      "span_ms": [
+        2079786,
+        2084708
+      ],
+      "global": false,
+      "topic": {
+        "slug": "substances.smoking_vaping",
+        "tier": 1,
+        "count": 1
+      },
+      "evidence": [
+        "hit:vhit_633e1a8201e1"
+      ],
+      "evidence_changed": false,
+      "description": {
+        "en": null,
+        "fr": "Tabac, cigarettes électroniques"
+      },
+      "detail": {
+        "en": null,
+        "fr": null
+      },
+      "counterpart": null,
+      "modality": "visual",
+      "modality_override": false,
+      "state": "draft",
+      "created_ms": 1795695755497,
+      "updated_ms": 1795695819506,
+      "reviewed_ms": null,
+      "created_by": "owner",
+      "reviewed_by": null,
+      "tags": []
+    }
+  ],
+  "updated_ms": 1795695819506
+}

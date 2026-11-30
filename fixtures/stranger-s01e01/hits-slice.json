@@ -1,0 +1,200 @@
+{
+ "lang": "fr",
+ "wordlist": "seed-from-dialogue_branch.py:daa4851b45",
+ "wordlist_file": "/home/sero/Documents/test-vision/wordlists/fr.json",
+ "taxonomy_version": "0.2",
+ "rubric_version": "0.2.1",
+ "ids_rev": 1,
+ "groups": [
+  {
+   "id": "hit_ad949c37",
+   "category": "profanity",
+   "start": 147.46,
+   "end": 147.7,
+   "tier": 1,
+   "seg_start": 145.92,
+   "seg_end": 147.83,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.merde"
+   ],
+   "text": {
+    "novad": "On est trop dans la merde",
+    "fc": "On est trop dans la merde !",
+    "dm": "On est trop dans la merde !",
+    "turbo": "On est trop dans la merde !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.merde",
+     "word": "merde",
+     "start": 147.46,
+     "end": 147.7,
+     "prob": 0.961
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 146.91,
+     "end": 148.37,
+     "word": "merde",
+     "entry": "fr.prof.merde",
+     "text": "C'est la merde.  Un sort, Will !"
+    }
+   ]
+  },
+  {
+   "id": "hit_7628fa61",
+   "category": "profanity",
+   "start": 207.75,
+   "end": 211.57,
+   "tier": 2,
+   "seg_start": 207.75,
+   "seg_end": 211.57,
+   "count": 1,
+   "agree": "1/4",
+   "found_by": [
+    "turbo"
+   ],
+   "timing": "segment",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "suspect",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.putain_stem"
+   ],
+   "text": {
+    "turbo": "Ah, allez-y, putain-c'était ici, t'y réveille !"
+   },
+   "locate": "not_found",
+   "notes": [
+    "a cue is there but lacks the word"
+   ],
+   "sub_state": "lacks",
+   "review": "yes"
+  },
+  {
+   "id": "hit_64965b89",
+   "category": "profanity",
+   "start": 264.59,
+   "end": 265.01,
+   "tier": 2,
+   "seg_start": 261.55,
+   "seg_end": 265.05,
+   "count": 1,
+   "agree": "4/4",
+   "found_by": [
+    "dm",
+    "fc",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.conne"
+   ],
+   "text": {
+    "dm": "Ça a toujours été une grosse conne.",
+    "turbo": "Ça a toujours été une grosse conne.",
+    "novad": "Ça a toujours été une grosse conne !",
+    "fc": "Ça a toujours été une grosse conne."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.conne",
+     "word": "conne",
+     "start": 264.59,
+     "end": 265.01,
+     "prob": 0.971
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 261.98,
+     "end": 265.07,
+     "word": "conne",
+     "entry": "fr.prof.conne",
+     "text": "Elle devient conne.  Elle l'a toujours été."
+    }
+   ]
+  },
+  {
+   "id": "hit_1414c95a",
+   "category": "profanity",
+   "start": 328.61,
+   "end": 329.31,
+   "tier": 2,
+   "seg_start": 327.55,
+   "seg_end": 329.55,
+   "count": 1,
+   "agree": "2/4",
+   "found_by": [
+    "fc",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "fr.prof.enfoire_stem"
+   ],
+   "text": {
+    "fc": "Un espèce d'enfoiré !",
+    "turbo": "Peu de l'enfoiré !"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "fr.prof.enfoire_stem",
+     "word": "enfoiré",
+     "start": 328.61,
+     "end": 329.31,
+     "prob": 0.979
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 328.13,
+     "end": 329.67,
+     "word": "enfoiré",
+     "entry": "fr.prof.enfoire_stem",
+     "text": "Espèce d'enfoiré."
+    }
+   ]
+  }
+ ]
+}

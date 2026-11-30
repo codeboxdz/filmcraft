@@ -1,0 +1,1630 @@
+{
+ "lang": "en",
+ "wordlist": "seed-from-dialogue_branch.py:7bc4e57c64",
+ "wordlist_file": "/home/sero/Documents/test-vision/wordlists/en.json",
+ "taxonomy_version": "0.2",
+ "rubric_version": "0.2.1",
+ "runs": [
+  "large-v3",
+  "turbo",
+  "novad"
+ ],
+ "locate_model": "large-v3",
+ "ids_rev": 1,
+ "subtitle": {
+  "file": "en.srt",
+  "sha256": "e22d923f39ff962539976267d010dcdb72996a33eba03d44689112265053a773",
+  "cues_sha256": "8ffeb85732c33794508b3066c56ae087acfef721ddc56db3d078ca588a6d5d45",
+  "role": "primary",
+  "used": true,
+  "kind": "dialogue_only",
+  "offset_s": -0.015,
+  "scale": 0.999972,
+  "text_match_ratio": 0.819,
+  "median_abs_resid_s": 0.221,
+  "source_note": "embedded EN track",
+  "why": ""
+ },
+ "groups": [
+  {
+   "id": "hit_9960806c",
+   "category": "blasphemy",
+   "start": 27.0,
+   "end": 86.98,
+   "tier": 2,
+   "seg_start": 27.0,
+   "seg_end": 86.98,
+   "count": 2,
+   "agree": "1/3",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "segment",
+   "timing_untrusted": true,
+   "flags": [
+    "long_short_segment",
+    "repeat_far"
+   ],
+   "status": "suspect",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.my_god"
+   ],
+   "text": {
+    "novad": "Oh, my God."
+   },
+   "locate": "not_found",
+   "notes": [
+    "no cue within 6 s"
+   ],
+   "sub_state": "silent",
+   "review": "yes"
+  },
+  {
+   "id": "hit_f9e8ed78",
+   "category": "blasphemy",
+   "start": 111.69,
+   "end": 112.07,
+   "tier": 1,
+   "seg_start": 109.39,
+   "seg_end": 116.82,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.jesus"
+   ],
+   "text": {
+    "turbo": "is it what if it's the demogorgon oh jesus we're so screwed if it's the demogorgon it's not the",
+    "novad": "oh jesus we're so screwed if it's the demogorgon it's not the demogorgon an army of trouble that's",
+    "large-v3": "Oh, Jesus, we're so screwed if it's the Demogorgon."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.jesus",
+     "word": "jesus",
+     "start": 111.69,
+     "end": 112.07,
+     "prob": 0.489
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 111.3,
+     "end": 114.35,
+     "word": "jesus",
+     "entry": "en.blas.jesus",
+     "text": "Oh, Jesus, we're so screwed if it's the Demogorgon."
+    }
+   ]
+  },
+  {
+   "id": "hit_d8ef61bf",
+   "category": "profanity",
+   "start": 142.09,
+   "end": 142.55,
+   "tier": 2,
+   "seg_start": 140.65,
+   "seg_end": 142.84,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.shit_stem"
+   ],
+   "text": {
+    "large-v3": "We're in deep shit!",
+    "turbo": "We're in deep shit!",
+    "novad": "We're a deep shit."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.shit_stem",
+     "word": "shit",
+     "start": 142.09,
+     "end": 142.55,
+     "prob": 0.89
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 141.87,
+     "end": 143.33,
+     "word": "shit",
+     "entry": "en.prof.shit_stem",
+     "text": "We're in deep shit. Will, your action!"
+    }
+   ]
+  },
+  {
+   "id": "hit_4c87cdb9",
+   "category": "profanity",
+   "start": 148.11,
+   "end": 148.37,
+   "tier": 3,
+   "seg_start": 147.65,
+   "seg_end": 149.65,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.pussy"
+   ],
+   "text": {
+    "turbo": "Don't be a pussy!",
+    "novad": "Don't be a pussy. Fireball him.",
+    "large-v3": "Don't be a pussy!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.pussy",
+     "word": "pussy",
+     "start": 148.11,
+     "end": 148.37,
+     "prob": 0.99
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 148.09,
+     "end": 150.63,
+     "word": "pussy",
+     "entry": "en.prof.pussy",
+     "text": "Don't be a pussy. Fireball him! Cast Protection."
+    }
+   ]
+  },
+  {
+   "id": "hit_f1e03923",
+   "category": "profanity",
+   "start": 163.35,
+   "end": 164.98,
+   "tier": 2,
+   "seg_start": 162.35,
+   "seg_end": 165.98,
+   "count": 1,
+   "agree": "0/3",
+   "found_by": [],
+   "timing": "cue",
+   "timing_untrusted": false,
+   "flags": [
+    "subtitle_only"
+   ],
+   "status": "subtitle_only",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.shit_stem"
+   ],
+   "text": {},
+   "sub_only": true,
+   "cue_hits": [
+    {
+     "start": 163.35,
+     "end": 164.98,
+     "word": "shit",
+     "entry": "en.prof.shit_stem",
+     "text": "Oh, shit!  Where'd it go?"
+    }
+   ],
+   "locate": "not_found",
+   "notes": [
+    "only the subtitle has it: run locate.py, or listen (locate did not find it)"
+   ],
+   "review": "locate",
+   "sub_state": "only"
+  },
+  {
+   "id": "hit_9147a9ca",
+   "category": "blasphemy",
+   "start": 169.02,
+   "end": 171.2,
+   "tier": 2,
+   "seg_start": 169.24,
+   "seg_end": 171.85,
+   "count": 6,
+   "agree": "2/3",
+   "found_by": [
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.oh_my_god"
+   ],
+   "text": {
+    "novad": "Oh my God. Oh my God. Oh my God.",
+    "turbo": "Oh my god."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.oh_my_god",
+     "word": "oh my god",
+     "start": 169.02,
+     "end": 169.26,
+     "prob": 0.076
+    },
+    {
+     "entry": "en.blas.oh_my_god",
+     "word": "oh my god",
+     "start": 169.26,
+     "end": 169.84,
+     "prob": 0.816
+    },
+    {
+     "entry": "en.blas.oh_my_god",
+     "word": "oh my god",
+     "start": 169.86,
+     "end": 170.24,
+     "prob": 0.97
+    },
+    {
+     "entry": "en.blas.oh_my_god",
+     "word": "oh my god",
+     "start": 170.24,
+     "end": 170.7,
+     "prob": 0.971
+    },
+    {
+     "entry": "en.blas.oh_my_god",
+     "word": "oh my god",
+     "start": 170.7,
+     "end": 171.2,
+     "prob": 0.956
+    },
+    {
+     "entry": "en.blas.oh_my_god",
+     "word": "oh my god",
+     "start": 171.2,
+     "end": 171.2,
+     "prob": 0.903
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 168.48,
+     "end": 169.65,
+     "word": "my god",
+     "entry": "en.blas.my_god",
+     "text": "Where is it?  Oh, my God!"
+    },
+    {
+     "start": 169.74,
+     "end": 171.32,
+     "word": "my god",
+     "entry": "en.blas.my_god",
+     "text": "Mike!  Oh, my God! Oh, my God!"
+    },
+    {
+     "start": 169.74,
+     "end": 171.32,
+     "word": "my god",
+     "entry": "en.blas.my_god",
+     "text": "Mike!  Oh, my God! Oh, my God!"
+    }
+   ]
+  },
+  {
+   "id": "hit_5bae0527",
+   "category": "blasphemy",
+   "start": 178.78,
+   "end": 181.78,
+   "tier": 2,
+   "seg_start": 178.78,
+   "seg_end": 181.78,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "segment",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.my_god",
+    "en.blas.oh_my_god"
+   ],
+   "text": {
+    "novad": "No! Oh, my God! You're a freaking idiot!",
+    "turbo": "No! Oh my god! You're a freaking idiot!",
+    "large-v3": "Oh my God!"
+   },
+   "locate": "not_found",
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 179.58,
+     "end": 182.75,
+     "word": "my god",
+     "entry": "en.blas.my_god",
+     "text": "Oh, my God! Freaking idiot!  Why do we have to go?"
+    }
+   ]
+  },
+  {
+   "id": "hit_b0797e74",
+   "category": "profanity",
+   "start": 255.37,
+   "end": 255.89,
+   "tier": 3,
+   "seg_start": 253.25,
+   "seg_end": 256.25,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.douche_stem"
+   ],
+   "text": {
+    "large-v3": "Yeah, it's because she's been dating that douchebag Steve Harrington.",
+    "turbo": "Yeah, it's because she's been dating that douchebag Steve Harrington.",
+    "novad": "Yeah, it's because she's been dating that douchebag,"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.douche_stem",
+     "word": "douchebag",
+     "start": 255.37,
+     "end": 255.89,
+     "prob": 0.945
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 254.27,
+     "end": 256.78,
+     "word": "douchebag",
+     "entry": "en.prof.douche_stem",
+     "text": "It's because she's been dating that douchebag, Steve Harrington."
+    }
+   ]
+  },
+  {
+   "id": "hit_a85dd5fc",
+   "category": "profanity",
+   "start": 323.47,
+   "end": 323.83,
+   "tier": 2,
+   "seg_start": 322.95,
+   "seg_end": 324.95,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.bitch_stem"
+   ],
+   "text": {
+    "large-v3": "Son of a bitch!",
+    "turbo": "Son of a bitch!",
+    "novad": "Son of a bitch!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.bitch_stem",
+     "word": "bitch",
+     "start": 323.47,
+     "end": 323.83,
+     "prob": 0.934
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 323.09,
+     "end": 324.63,
+     "word": "bitch",
+     "entry": "en.prof.bitch_stem",
+     "text": "Son of a bitch."
+    }
+   ]
+  },
+  {
+   "id": "hit_8cac17d2",
+   "category": "blasphemy",
+   "start": 463.22,
+   "end": 463.5,
+   "tier": 2,
+   "seg_start": 448.04,
+   "seg_end": 508.02,
+   "count": 1,
+   "agree": "1/3",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [
+    "long_short_segment",
+    "repeat_far"
+   ],
+   "status": "suspect",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.my_god"
+   ],
+   "text": {
+    "novad": "Oh, my God."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.my_god",
+     "word": "my god",
+     "start": 463.22,
+     "end": 463.5,
+     "prob": 0.246
+    }
+   ],
+   "notes": [
+    "no cue within 6 s"
+   ],
+   "sub_state": "silent",
+   "review": "yes"
+  },
+  {
+   "id": "hit_f34ff058",
+   "category": "profanity",
+   "start": 664.32,
+   "end": 664.56,
+   "tier": 1,
+   "seg_start": 663.82,
+   "seg_end": 666.23,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.hell"
+   ],
+   "text": {
+    "novad": "Where the hell are they?",
+    "large-v3": "Where the hell are they?",
+    "turbo": "Where the hell are they?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.hell",
+     "word": "hell",
+     "start": 664.32,
+     "end": 664.56,
+     "prob": 0.994
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 664.01,
+     "end": 666.01,
+     "word": "hell",
+     "entry": "en.prof.hell",
+     "text": "Where the hell are they?"
+    }
+   ]
+  },
+  {
+   "id": "hit_2f2a8d99",
+   "category": "profanity",
+   "start": 732.11,
+   "end": 732.49,
+   "tier": 1,
+   "seg_start": 731.95,
+   "seg_end": 734.24,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.hell"
+   ],
+   "text": {
+    "large-v3": "What the hell, Mike?",
+    "turbo": "What the hell, Mike?",
+    "novad": "What the hell, Mike?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.hell",
+     "word": "hell",
+     "start": 732.11,
+     "end": 732.49,
+     "prob": 0.972
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 730.4,
+     "end": 732.45,
+     "word": "hell",
+     "entry": "en.prof.hell",
+     "text": "Oh, Joyce, hi.  What the hell, Mike?"
+    }
+   ]
+  },
+  {
+   "id": "hit_8720cd7f",
+   "category": "blasphemy",
+   "start": 817.87,
+   "end": 818.33,
+   "tier": 1,
+   "seg_start": 816.55,
+   "seg_end": 820.7,
+   "count": 1,
+   "agree": "2/3",
+   "found_by": [
+    "large-v3",
+    "novad"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.god"
+   ],
+   "text": {
+    "large-v3": "Whoa! God!",
+    "novad": "God, it gets me every time."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.god",
+     "word": "god",
+     "start": 817.87,
+     "end": 818.33,
+     "prob": 0.524
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 818.32,
+     "end": 820.58,
+     "word": "god",
+     "entry": "en.blas.god",
+     "text": "God, it gets me every time."
+    }
+   ]
+  },
+  {
+   "id": "hit_2ba6f662",
+   "category": "profanity",
+   "start": 822.82,
+   "end": 823.16,
+   "tier": 2,
+   "seg_start": 822.38,
+   "seg_end": 823.55,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.asshole_stem"
+   ],
+   "text": {
+    "novad": "Assholes.",
+    "large-v3": "Assholes.",
+    "turbo": "Assholes."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.asshole_stem",
+     "word": "assholes",
+     "start": 822.82,
+     "end": 823.16,
+     "prob": 0.602
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 821.87,
+     "end": 824.75,
+     "word": "assholes",
+     "entry": "en.prof.asshole_stem",
+     "text": "Assholes.  I think it's kinda cool."
+    }
+   ]
+  },
+  {
+   "id": "hit_558eaa41",
+   "category": "crude_humor",
+   "start": 871.85,
+   "end": 873.4,
+   "tier": 1,
+   "seg_start": 871.85,
+   "seg_end": 873.4,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "segment",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.crude.gross"
+   ],
+   "text": {
+    "large-v3": "Gross.",
+    "turbo": "Oh, gross.",
+    "novad": "Oh, gross."
+   },
+   "locate": "not_found",
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 871.79,
+     "end": 873.08,
+     "word": "gross",
+     "entry": "en.crude.gross",
+     "text": "Oh, that's gross!"
+    }
+   ]
+  },
+  {
+   "id": "hit_774d2a9d",
+   "category": "profanity",
+   "start": 977.1,
+   "end": 979.68,
+   "tier": 1,
+   "seg_start": 959.56,
+   "seg_end": 980.28,
+   "count": 2,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.damn_stem",
+    "en.prof.hell"
+   ],
+   "text": {
+    "novad": "good of you to show oh hey morning flow morning everybody hey chief damn you look like hell chief",
+    "large-v3": "good of you to show oh hey morning flo morning everybody hey chief damn you look like hell",
+    "turbo": "You look like hell, Chief."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.damn_stem",
+     "word": "damn",
+     "start": 977.1,
+     "end": 977.84,
+     "prob": 0.982
+    },
+    {
+     "entry": "en.prof.hell",
+     "word": "hell",
+     "start": 979.34,
+     "end": 979.68,
+     "prob": 0.989
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 976.52,
+     "end": 980.19,
+     "word": "hell",
+     "entry": "en.prof.hell",
+     "text": "Hey, Chief. Damn! You look like hell, Chief."
+    },
+    {
+     "start": 976.52,
+     "end": 980.19,
+     "word": "damn",
+     "entry": "en.prof.damn_stem",
+     "text": "Hey, Chief. Damn! You look like hell, Chief."
+    }
+   ]
+  },
+  {
+   "id": "hit_fa24f932",
+   "category": "profanity",
+   "start": 1353.12,
+   "end": 1354.16,
+   "tier": 2,
+   "seg_start": 1353.12,
+   "seg_end": 1354.16,
+   "count": 1,
+   "agree": "1/3",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "segment",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "suspect",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.ass"
+   ],
+   "text": {
+    "novad": "You got ass, huh?"
+   },
+   "locate": "not_found",
+   "notes": [
+    "a cue is there but lacks the word"
+   ],
+   "sub_state": "lacks",
+   "review": "yes"
+  },
+  {
+   "id": "hit_ec1b0382",
+   "category": "profanity",
+   "start": 1372.91,
+   "end": 1373.21,
+   "tier": 1,
+   "seg_start": 1372.45,
+   "seg_end": 1374.45,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.hell"
+   ],
+   "text": {
+    "large-v3": "What in the hell?",
+    "turbo": "What in the hell?",
+    "novad": "What in the hell?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.hell",
+     "word": "hell",
+     "start": 1372.91,
+     "end": 1373.21,
+     "prob": 0.958
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1372.49,
+     "end": 1373.65,
+     "word": "hell",
+     "entry": "en.prof.hell",
+     "text": "What in the hell?"
+    }
+   ]
+  },
+  {
+   "id": "hit_83227da4",
+   "category": "profanity",
+   "start": 1419.77,
+   "end": 1420.07,
+   "tier": 2,
+   "seg_start": 1415.77,
+   "seg_end": 1420.83,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.shit_stem"
+   ],
+   "text": {
+    "large-v3": "Oh, man. When Will sees this, he's totally gonna blow his shit.",
+    "novad": "When Willis sees this, he's totally gonna blow his shit.",
+    "turbo": "Oh shit!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.shit_stem",
+     "word": "shit",
+     "start": 1419.77,
+     "end": 1420.07,
+     "prob": 0.874
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1417.36,
+     "end": 1420.24,
+     "word": "shit",
+     "entry": "en.prof.shit_stem",
+     "text": "When Will sees this, he's totally gonna blow his shit."
+    }
+   ]
+  },
+  {
+   "id": "hit_47d9b3d4",
+   "category": "profanity",
+   "start": 1477.22,
+   "end": 1477.56,
+   "tier": 1,
+   "seg_start": 1475.36,
+   "seg_end": 1479.85,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.damn_stem"
+   ],
+   "text": {
+    "novad": "One at a damn time. You.",
+    "large-v3": "one at a damn time.",
+    "turbo": "One at a damn time, you."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.damn_stem",
+     "word": "damn",
+     "start": 1477.22,
+     "end": 1477.56,
+     "prob": 0.989
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1476.09,
+     "end": 1479.38,
+     "word": "damn",
+     "entry": "en.prof.damn_stem",
+     "text": "One at a damn time. You."
+    }
+   ]
+  },
+  {
+   "id": "hit_3278c0d0",
+   "category": "profanity",
+   "start": 1685.9,
+   "end": 1686.2,
+   "tier": 1,
+   "seg_start": 1685.0,
+   "seg_end": 1688.0,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.damn_stem"
+   ],
+   "text": {
+    "novad": "I'll be damned. She speaks.",
+    "turbo": "I'll be damned.",
+    "large-v3": "I'll be damned. She speaks."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.damn_stem",
+     "word": "damned",
+     "start": 1685.9,
+     "end": 1686.2,
+     "prob": 0.968
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1684.21,
+     "end": 1686.46,
+     "word": "damned",
+     "entry": "en.prof.damn_stem",
+     "text": "No. Well, I'll be damned."
+    }
+   ]
+  },
+  {
+   "id": "hit_922c4247",
+   "category": "profanity",
+   "start": 1831.65,
+   "end": 1833.15,
+   "tier": 1,
+   "seg_start": 1831.65,
+   "seg_end": 1833.15,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "segment",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.hell"
+   ],
+   "text": {
+    "turbo": "Who the hell is this?",
+    "novad": "Who the hell is this?",
+    "large-v3": "Who the hell is this?"
+   },
+   "locate": "not_found",
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1831.6,
+     "end": 1834.31,
+     "word": "hell",
+     "entry": "en.prof.hell",
+     "text": "Who the hell is this? Cynthia, this is Joyce."
+    }
+   ]
+  },
+  {
+   "id": "hit_64da09a5",
+   "category": "profanity",
+   "start": 1842.85,
+   "end": 1843.45,
+   "tier": 2,
+   "seg_start": 1842.65,
+   "seg_end": 1845.92,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.bitch_stem"
+   ],
+   "text": {
+    "turbo": "Bitch!",
+    "large-v3": "Bitch!",
+    "novad": "Bitch!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.bitch_stem",
+     "word": "bitch",
+     "start": 1842.85,
+     "end": 1843.45,
+     "prob": 0.588
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1842.86,
+     "end": 1844.28,
+     "word": "bitch",
+     "entry": "en.prof.bitch_stem",
+     "text": "Bitch!  Mom."
+    }
+   ]
+  },
+  {
+   "id": "hit_fecf35f2",
+   "category": "profanity",
+   "start": 1871.4,
+   "end": 1872.58,
+   "tier": 1,
+   "seg_start": 1871.9,
+   "seg_end": 1874.23,
+   "count": 2,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.dammit",
+    "en.prof.damn_stem"
+   ],
+   "text": {
+    "novad": "Damn it, damn it!",
+    "large-v3": "Dammit, dammit!",
+    "turbo": "Dammit! Dammit!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.damn_stem",
+     "word": "damn",
+     "start": 1871.4,
+     "end": 1872.06,
+     "prob": 0.218
+    },
+    {
+     "entry": "en.prof.damn_stem",
+     "word": "damn",
+     "start": 1872.3,
+     "end": 1872.58,
+     "prob": 0.9
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 1871.93,
+     "end": 1873.68,
+     "word": "damn",
+     "entry": "en.prof.damn_stem",
+     "text": "Damn it! Damn it!"
+    },
+    {
+     "start": 1871.93,
+     "end": 1873.68,
+     "word": "damn",
+     "entry": "en.prof.damn_stem",
+     "text": "Damn it! Damn it!"
+    }
+   ]
+  },
+  {
+   "id": "hit_6926d531",
+   "category": "blasphemy",
+   "start": 2027.25,
+   "end": 2027.62,
+   "tier": 1,
+   "seg_start": 2026.9,
+   "seg_end": 2027.9,
+   "count": 1,
+   "agree": "1/3",
+   "found_by": [
+    "novad"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.jesus"
+   ],
+   "text": {
+    "novad": "Jesus!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.jesus",
+     "word": "jesus",
+     "start": 2027.25,
+     "end": 2027.62,
+     "prob": 0.897
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2026.54,
+     "end": 2028.21,
+     "word": "jesus",
+     "entry": "en.blas.jesus",
+     "text": "Hey!  Jesus!"
+    }
+   ]
+  },
+  {
+   "id": "hit_27224a19",
+   "category": "profanity",
+   "start": 2084.04,
+   "end": 2084.46,
+   "tier": 2,
+   "seg_start": 2082.78,
+   "seg_end": 2084.79,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.shit_stem"
+   ],
+   "text": {
+    "novad": "This is such bullshit!",
+    "large-v3": "This is such bullshit!",
+    "turbo": "This is such bullshit!"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.shit_stem",
+     "word": "bullshit",
+     "start": 2084.04,
+     "end": 2084.46,
+     "prob": 0.91
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2083.89,
+     "end": 2085.68,
+     "word": "bullshit",
+     "entry": "en.prof.shit_stem",
+     "text": "This is such bullshit. Language."
+    }
+   ]
+  },
+  {
+   "id": "hit_c0beb456",
+   "category": "profanity",
+   "start": 2092.8,
+   "end": 2092.98,
+   "tier": 2,
+   "seg_start": 2091.78,
+   "seg_end": 2094.51,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.piss_stem"
+   ],
+   "text": {
+    "novad": "No, you're just pissed off because you want to hang out with Steve.",
+    "large-v3": "No! You're just pissed off because you want to hang out with Steve.",
+    "turbo": "You're just pissed off because you want to hang out with Steve."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.piss_stem",
+     "word": "pissed",
+     "start": 2092.8,
+     "end": 2092.98,
+     "prob": 0.986
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2091.64,
+     "end": 2093.19,
+     "word": "pissed",
+     "entry": "en.prof.piss_stem",
+     "text": "No! You're just pissed off"
+    }
+   ]
+  },
+  {
+   "id": "hit_3ed82e5b",
+   "category": "profanity",
+   "start": 2099.91,
+   "end": 2100.63,
+   "tier": 3,
+   "seg_start": 2099.75,
+   "seg_end": 2101.3,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.douche_stem"
+   ],
+   "text": {
+    "large-v3": "You are such a douchebag, Mike!",
+    "turbo": "You are such a douchebag, Mike!",
+    "novad": "You're a douchebag, Mike."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.douche_stem",
+     "word": "douchebag",
+     "start": 2099.91,
+     "end": 2100.63,
+     "prob": 0.887
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2098.19,
+     "end": 2100.61,
+     "word": "douchebag",
+     "entry": "en.prof.douche_stem",
+     "text": "Her new boyfriend. You are such a douchebag, Mike!"
+    }
+   ]
+  },
+  {
+   "id": "hit_89796647",
+   "category": "profanity",
+   "start": 2366.26,
+   "end": 2366.38,
+   "tier": 1,
+   "seg_start": 2365.08,
+   "seg_end": 2366.97,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.heck"
+   ],
+   "text": {
+    "novad": "I didn't expect you so soon. It's a heck of a drive.",
+    "large-v3": "It's a heck of a drive.",
+    "turbo": "It's a heck of a drive."
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.heck",
+     "word": "heck",
+     "start": 2366.26,
+     "end": 2366.38,
+     "prob": 0.999
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2365.83,
+     "end": 2368.66,
+     "word": "heck",
+     "entry": "en.prof.heck",
+     "text": "That's a heck of a drive. Not too bad this time of night."
+    }
+   ]
+  },
+  {
+   "id": "hit_5f7bcda6",
+   "category": "blasphemy",
+   "start": 2475.83,
+   "end": 2476.11,
+   "tier": 1,
+   "seg_start": 2474.93,
+   "seg_end": 2477.65,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.blas.jesus"
+   ],
+   "text": {
+    "turbo": "Wow Jesus how many of these did you make?",
+    "novad": "Wow. Jesus, how many of these did you make?",
+    "large-v3": "Wow, Jesus, how many of these did you make?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.blas.jesus",
+     "word": "jesus",
+     "start": 2475.83,
+     "end": 2476.11,
+     "prob": 0.997
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2474.85,
+     "end": 2477.35,
+     "word": "jesus",
+     "entry": "en.blas.jesus",
+     "text": "Wow. Jesus, how many of these did you make?"
+    }
+   ]
+  },
+  {
+   "id": "hit_3be78bd9",
+   "category": "profanity",
+   "start": 2555.03,
+   "end": 2555.19,
+   "tier": 3,
+   "seg_start": 2554.11,
+   "seg_end": 2555.35,
+   "count": 1,
+   "agree": "3/3",
+   "found_by": [
+    "large-v3",
+    "novad",
+    "turbo"
+   ],
+   "timing": "word",
+   "timing_untrusted": false,
+   "flags": [],
+   "status": "confirmed",
+   "status_basis": "asr+subtitle",
+   "restricted": false,
+   "entries": [
+    "en.prof.slut_stem"
+   ],
+   "text": {
+    "large-v3": "You mean you're not a slut?",
+    "turbo": "You mean you're not a slut?",
+    "novad": "You mean you're not a slut?"
+   },
+   "locate": "found",
+   "located": [
+    {
+     "entry": "en.prof.slut_stem",
+     "word": "slut",
+     "start": 2555.03,
+     "end": 2555.19,
+     "prob": 0.996
+    }
+   ],
+   "notes": [],
+   "sub_state": "has",
+   "review": "no",
+   "cue_hits": [
+    {
+     "start": 2554.01,
+     "end": 2555.59,
+     "word": "slut",
+     "entry": "en.prof.slut_stem",
+     "text": "You mean, you're not a slut."
+    }
+   ]
+  }
+ ]
+}
