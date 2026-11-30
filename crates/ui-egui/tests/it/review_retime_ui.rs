@@ -109,13 +109,25 @@ fn selecting_a_span_from_timeline_allows_bracket_nudge_without_text_focus() {
     assert!(d.harness.state().ui.review_panel.selected_annotation.is_some(), "span click selects annotation");
     assert!(!d.harness.ctx.text_edit_focused(), "no text edit should be focused after span click");
     let anns = d.harness.state().ui.review_panel.annotations.clone();
-    let end_ms_before = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists")
-        .get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
+    let end_ms_before = anns
+        .iter()
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .expect("annotation exists")
+        .get("span_ms")
+        .and_then(|s| s.get(1))
+        .and_then(Value::as_i64)
+        .expect("span exists");
     d.ok("ui.key", serde_json::json!({"key": "]" }));
     d.frames(4);
     let anns = d.harness.state().ui.review_panel.annotations.clone();
-    let end_ms_after = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists")
-        .get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
+    let end_ms_after = anns
+        .iter()
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .expect("annotation exists")
+        .get("span_ms")
+        .and_then(|s| s.get(1))
+        .and_then(Value::as_i64)
+        .expect("span exists");
     let fps = afif_time::Fps::new(24_000, 1_001).unwrap();
     let frame_ms = fps.frame_to_ms(1) - fps.frame_to_ms(0);
     assert_eq!(end_ms_after, end_ms_before + frame_ms, "end moved by one frame");
@@ -132,13 +144,25 @@ fn clicking_a_handle_and_arrows_nudges_the_edge() {
     d.frames(4);
     assert_eq!(d.harness.state().ui.review_panel.selected_edge.as_deref(), Some("end"), "end edge selected");
     let anns = d.harness.state().ui.review_panel.annotations.clone();
-    let end_ms_before = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists")
-        .get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
+    let end_ms_before = anns
+        .iter()
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .expect("annotation exists")
+        .get("span_ms")
+        .and_then(|s| s.get(1))
+        .and_then(Value::as_i64)
+        .expect("span exists");
     d.ok("ui.key", serde_json::json!({"key": "ArrowRight"}));
     d.frames(4);
     let anns = d.harness.state().ui.review_panel.annotations.clone();
-    let end_ms_after = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists")
-        .get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
+    let end_ms_after = anns
+        .iter()
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .expect("annotation exists")
+        .get("span_ms")
+        .and_then(|s| s.get(1))
+        .and_then(Value::as_i64)
+        .expect("span exists");
     let fps = afif_time::Fps::new(24_000, 1_001).unwrap();
     let frame_ms = fps.frame_to_ms(1) - fps.frame_to_ms(0);
     assert_eq!(end_ms_after, end_ms_before + frame_ms, "end moved by one frame via arrow");
