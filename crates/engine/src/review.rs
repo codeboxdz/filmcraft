@@ -314,7 +314,7 @@ mod tests {
     use afif_model::annotations::AnnotationsFile;
     use serde_json::{Value, json};
 
-    use super::{annotations, delete_annotation, make_annotation, nudge_span, redo, set_span, set_state, undo, update_annotation};
+    use super::{annotations, delete_annotation, export_classification, make_annotation, nudge_span, redo, set_span, set_state, undo, update_annotation};
     use crate::Session;
 
     fn copy_dir(src: &Path, dst: &Path) {
@@ -535,6 +535,45 @@ mod tests {
         assert!(issues["issues"].is_array(), "the validator result is inline");
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn export_refuses_an_unverified_restricted_vocabulary_unless_forced() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-export-unverified-{nanos}"));
+        let cut = root.join("cut");
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &cut);
+        let derived = cut.join("audio/derived");
+        fs::create_dir_all(&derived).unwrap();
+        let hits = br#"{"lang":"fr","wordlist_file":"/nonexistent/warncraft-words.json","groups":[]}"#;
+        fs::write(derived.join("hits.json"), hits).unwrap();
+        let manifest = json!({
+            "format": "pipeline.manifest/1",
+            "stage": "audio.rebuild",
+            "lang": "fr",
+            "files": {"hits.json": {"sha256": "e986a81185dc33e5cf80c6287043af8add0ff150b5bf4cc9d1cedc0ac98346b8"}},
+            "inputs": {"wordlist_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+        });
+        fs::write(derived.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let ann_path = cut.join("review/annotations.json");
+        let mut file: AnnotationsFile = serde_json::from_slice(&fs::read(&ann_path).unwrap()).unwrap();
+        for a in &mut file.annotations {
+            a.state = "validated".to_string();
+        }
+        fs::write(&ann_path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+        let mut session = Session::default();
+        session.automation_write_root = Some(root.clone());
+        let params = json!({"cutDir": cut.to_str().unwrap()});
+        let err = export_classification(&mut session, &params).unwrap_err().to_string();
+        assert!(err.contains("restricted_vocabulary_unverified"), "{err}");
+        assert!(err.contains("force"), "{err}");
+        assert!(!cut.join("classification.json").exists(), "a refusal writes nothing");
+        let mut forced = params.clone();
+        forced["force"] = json!(true);
+        export_classification(&mut session, &forced).unwrap();
+        assert!(cut.join("classification.json").exists(), "force exports");
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -596,9 +635,15 @@ pub(crate) fn export_classification(s: &mut Session, p: &Value) -> Result<Value>
     let restricted = afif_library::restricted_checker(&cut);
     let issues = afif_review::validate::validate(store.file(), include, Some(&locale), &restricted);
     let issue_values = issue_json(&issues);
-    let errors: Vec<&Value> = issue_values.iter().filter(|i| i["severity"] == "error").collect();
-    if !errors.is_empty() && p.get("force").and_then(Value::as_bool) != Some(true) {
-        return Err(bad("review.exportClassification", errors.iter().map(|i| format!("[{}] {}", i["code"], i["message"])).collect::<Vec<_>>().join("; ")));
+    // Export must not fail open: an unverified vocabulary is only a warning in review.validate,
+    // but this command needs a trustworthy word list unless the user explicitly forces it.
+    let blocking: Vec<&Value> = issue_values.iter().filter(|i| i["severity"] == "error" || i["code"] == "restricted_vocabulary_unverified").collect();
+    if !blocking.is_empty() && p.get("force").and_then(Value::as_bool) != Some(true) {
+        let detail = blocking.iter().map(|i| format!("[{}] {}", i["code"], i["message"])).collect::<Vec<_>>().join("; ");
+        return Err(bad(
+            "review.exportClassification",
+            format!("{detail}; rebuild the audio stage for this cut so the word-list digest is refreshed, or export with force:true"),
+        ));
     }
     let out = afif_export::build(store.file(), include, &locale, now);
     let path = cut.join("classification.json");

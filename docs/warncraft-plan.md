@@ -546,9 +546,10 @@ declared (`pub mod shots;` in `review.rs`), `Session` has a `shots_job` field, a
 registered next to the peaks ones in `commands.rs`. Expect compile or lint fixes on the first `cargo check`:
 this was written against the code as read, with no compiler.
 
-- Not done, on purpose: the scan has not been run on the real proxy, so the cut count, the run time and how
-  well the 0.30 threshold suits this cut are **unmeasured**. The code that spawns ffmpeg is
-  untested; the tests cover parsing, snapping, the hostile-file rules, staleness and the refusal paths.
+- Measured on a scratch copy of the real proxy in WC11 below: 416 cuts in 71.41 s, output valid
+  (ascending, unique, inside the duration, on the 24000/1001 grid), direct-ffmpeg threshold table
+  and cut-vs-control pixel differences recorded there. The spawning code is now covered by a
+  real-excerpt integration test.
 - Next slice: scenes/siblings from annotation clustering, or snapping the drag handles to shot starts (Warnwatch
   todo 12 names the playhead and neighbours; shot starts are a natural third candidate). Not started.
 
@@ -567,3 +568,126 @@ this was written against the code as read, with no compiler.
 - **W18** originally set `inspector_focus = true` on `select_annotation`, which triggered `request_focus` on the description edit. This made `ctx.text_edit_focused()` true in `timeline_review::keyboard`, swallowing `[` / `]` and Arrow keys so spans could not be nudged.
 - **Fix:** `select_annotation` still sets `inspector_focus = true` to drive `scroll_to_me` (revealing the inspector), but `inspector()` no longer calls `response.request_focus()`. Keyboard focus stays on the timeline/panel context, allowing bracket nudges.
 - **Tests:** Added three headless UI tests in `review_retime_ui.rs` that prove: (a) clicking a timeline span selects it, leaves no text edit focused, and `]` nudges the end edge by exactly one frame; (b) clicking an end handle and pressing `ArrowRight` nudges the edge by one frame; (c) clicking the description field focuses it and allows typing. The tests read the real span before and after the key press and assert the delta equals `fps.frame_to_ms(1) - fps.frame_to_ms(0)`, avoiding invented constants.
+
+## 23. WC11: real-proxy shot scan measured (2026-11-29)
+
+- Ran `review.generateShots` on `plan/click-check/shot-cut` (a scratch copy of the S01E04 proxy;
+  the source cut was not written). Wall time **71.41 s**, progress message
+  "Found 416 shot boundaries in 71098 ms.", ffmpeg exit status 0 (the command reported `ok: true`).
+  First 10 starts (ms): 584, 4588, 363738, 366533, 532574, 536244, 546921, 547547, 559267, 564355.
+  Last 10: 2747161, 2750289, 2782571, 2835249, 2949613, 2952658, 2954034, 2954410, 2961625, 2965671.
+- `plan/click-check/shots-validate.py` checked all 416: strictly ascending, no duplicates, inside
+  `[0, 3013260]`, and every start satisfies `frame_to_ms(ms_to_frame(ms)) == ms` at 24000/1001.
+- Direct ffmpeg with the generator's exact arguments (`scale=320:-2:flags=fast_bilinear,
+  select='gt(scene,T)',showinfo`): threshold 0.20 → 590 cuts in 74.55 s; 0.30 → 418 in 70.94 s;
+  0.40 → 276 in 71.37 s; 0.50 → 141 in 70.99 s. The generator's 416 differs from the direct raw
+  418 because it normalises near-duplicate starts (min 250 ms gap, 100 ms from start) and snaps
+  to the frame grid.
+- Pixel check (`plan/click-check/shots-frame-diff.py`): 12 evenly spread 0.30 starts, frame before
+  vs frame at start, mean absolute RGB difference; 12 control midpoints between adjacent starts.
+  Cut starts averaged **79.559**, control **2.502** (medians 60.474 vs 1.651). This reports the
+  difference only; the 0.30 default was not changed.
+- Test: `crates/engine/tests/shots_excerpt.rs` runs the real generator on a 30 s excerpt containing
+  five starts, skips with a clear message when `WARNCRAFT_SHOT_EXCERPT` is unset or ffmpeg is
+  missing, and asserts `ok`, ascending frame-aligned starts, at least two starts, and equality with
+  the direct ffmpeg count for that excerpt. The excerpt is untracked scratch under
+  `plan/click-check/shot-excerpt/` and is read from that env var.
+
+## 24. WC12: snap retime drags to shot starts (2026-11-29)
+
+- `nearest_shot(shots, ms, tolerance_ms)` in `timeline_review.rs` uses `partition_point` (binary
+  search), so the 416 real shot starts cost O(log n) per dragged edge, not a linear scan. Shot
+  starts are a third snap candidate in `snap_edge`, after the playhead and before annotation edges;
+  the closest candidate wins, and on an exact tie the preference is playhead, shot, annotation.
+  Shift still disables all non-grid candidates; stale or missing shots add nothing.
+- The real Item C `shots.json` (416 starts) is copied to
+  `fixtures/review-fr-s01e04/review/preview/shots.json` for the headless test. No proxy video was
+  copied into fixtures.
+- Tests: unit tests for `nearest_shot` (empty, exact, between, outside tolerance, ends, tolerance
+  0), a headless raw-pointer test proving a drag snaps to a real shot, Shift uses the frame grid,
+  and stale shots also use the grid, plus a control-channel check (`item-d-result.md`) where a drag
+  landed exactly on shot 815523 ms and Shift did not.
+- **Item C recall caveat:** the scan's precision was measured (cuts differ by 79.6 vs control 2.5
+  mean absolute RGB difference at 0.30); recall (missed cuts) is unmeasured.
+
+## 25. WC13: scenes and siblings from annotation clustering (2026-11-29)
+
+- W31: a scene is the transitive closure of **strictly overlapping** annotation spans, derived from
+  `afif_review::overlap::clusters` and never stored (Warnwatch F1: no scene id). Touching spans stay
+  separate scenes, matching `overlaps()` (`start < other.end && other.start < end`).
+- The Review panel annotation list is grouped under scene headers with the union span and a topic
+  count; the inspector shows "Also in this scene" chips, one per sibling, each selecting that
+  annotation. Automation ids: `review.scene.<index>`, `review.sibling.<annotation id>`.
+- Live on the scratch cut: the five real fixture annotations produced five scene headers; after two
+  spans were made to overlap, the header count dropped to four and selecting the first annotation
+  showed `review.sibling.ann_1795695369977_3a44be33` (`scenes.png` read).
+- Unit test `scenes_cluster_overlapping_annotations_from_a_real_fixture` uses the real fixture:
+  five separate scenes normally, one scene with five ids when spans overlap.
+
+## 26. WC14: validator diff (written before code)
+
+`crates/afif-review/src/validate.rs` vs Warnwatch `src-tauri/src/export.rs::validate_annotations`:
+- **Codes differ**: ours `span`/`topic`/`tier`/`description_len`/`same_topic_overlap`; Warnwatch `bad_span`/`unknown_topic`/`tier_range`/`description_missing`/`description_too_long`/`topic_overlap`/`merge_candidates`. Adopt Warnwatch's codes.
+- **Include filter missing**: Warnwatch validates only included annotations (validated/disputed, plus draft/needs_* when include-unvalidated is on); ours validates every annotation. Adopt.
+- **Locale rule missing**: Warnwatch errors when the cut locale is unknown and requires `description[locale]` with a template hint; ours only checks length of every locale. Adopt.
+- **Global span missing**: Warnwatch errors on `global: true`; ours ignores it. Adopt.
+- **Restricted text missing**: Warnwatch errors when description/detail contains restricted vocabulary; ours has no check. Adopt via SHA-256 digests only (see below), never by carrying text.
+- **Overlap rule differs**: ours uses pairwise `same_topic_overlaps`; Warnwatch compares each span to the running maximum end (so A=[0,100], B=[10,20], C=[30,40] reports B and C) and treats touching spans as legal. Adopt Warnwatch's rule.
+- **merge_candidates missing**: Warnwatch warns (never auto-merges) for same-topic, same-tier spans < 10 s apart. Adopt.
+- **Extra local checks**: ours also checks format, state, modality, tags and negative timestamps. These are useful and stay, with our own codes.
+- **Restricted vocabulary source**: Warnwatch reads restricted words from `hits.json` and the wordlist. We must not leak them. Decision: `afif-library` reads only manifest-verified `hits.json` bytes, collects lowercase restricted group texts, and returns SHA-256 digests. The validator tokenises human text, hashes each token and the whole trimmed string, and reports only a code/message. No restricted text reaches UI, logs or export.
+
+## 27. WC14: validate and export classification.json (2026-11-29)
+
+- W32: validation and export follow Warnwatch's rules; restricted vocabulary is supplied as SHA-256
+  digests from manifest-verified `hits.json`, never as text, and the validator tokenises human text
+  before hashing. The wordlist-file path is intentionally not followed (outside the cut). Messages
+  contain codes and field names only.
+- Writer moved in as `crates/afif-export` (L3) from the afif donor: `warnwatch.classification/1`,
+  Warnwatch field names/order, `validated → verified`, `disputed → disputed`, drafts excluded or
+  `draft` with the toggle, events sorted by `(start, end)`, per-category union summary, `frequency:
+  null`, atomic write to `<cut>/classification.json`. Both engine commands use the automation
+  write-root guard.
+- Live on the scratch cut: `review.validate` returned no issues; after two annotations were set to
+  `validated`, `review.exportClassification` exported 2 events with one `merge_candidates` warning;
+  annotations.json, proxy.mp4 and hits.json were byte-identical after the export. The
+  `classification.json` head and the Export panel screenshot (`wc14-export.png`) were read.
+- Tests in `crates/afif-export/tests/it/main.rs` on the real FR fixture: draft exclusion/toggle,
+  validated/disputed mapping, inverted/zero span, same-topic overlap vs touching, restricted word
+  blocked by digest, two exports identical except `generated_ms`, other files unchanged.
+- Out of scope: evidence staleness from `ids.json` (`retired` / `merged_into → evidence_changed`).
+  The validator does **not** need it: it validates the stored span/topic/text regardless of whether
+  the linked hit changed; a re-check is a human state change.
+- Roadmap: next is evidence staleness only if the owner raises it; W21 buttons and Step 5/6 stay parked.
+
+## 28. WC14b: restricted word list (2026-11-29)
+
+- W33: the restricted word list is read from the path in `hits.json` (`wordlist_file`) inside
+  `afif-library`, verified against `manifest.json`'s `wordlist_sha256`, and matched with Warnwatch's
+  rule (lowercased substring). Restricted transcript lines are still checked. The checker is opaque:
+  no pattern, digest or matched text leaves `afif-library`; callers get only `matches()` and a
+  `verified` flag. When no trusted source loads, validation adds the warning
+  `restricted_vocabulary_unverified` — absence is never read as clean.
+- Alternative left as an **owner decision, not built**: have the pipeline emit pattern digests into
+  `derived/` so the app need not follow a word-list path at all.
+- The failing test was written first (`crates/afif-review/tests/restricted_wordlist.rs`): a
+  restricted group's full transcript line plus a restricted word-list entry; the description
+  containing that word produced no `restricted_text` before the fix and does after.
+- Remaining Warnwatch export test cases ported in `crates/afif-export/tests/it/main.rs`:
+  `global_span`, `locale_unknown`, `merge_candidates`, `description_too_long`, disputed mapping and
+  category-summary union seconds. Not ported: the Warnwatch test that reads the real word list from
+  its own library layout would require shipping restricted patterns outside the cut; the synthetic
+  verifier test covers the same behaviour without any real slur.
+- Live on a scratch copy with a synthetic restricted group and word list: `review.validate` codes
+  `['merge_candidates', 'restricted_text']` and **no placeholder text in any issue message**;
+  `review.exportClassification` refused with `restricted_text` and wrote no classification.json.
+- **W35 (2026-11-30):** export must not fail open. `review.validate` still reports
+  `restricted_vocabulary_unverified` as a warning so the panel does not turn red for it, but
+  `review.exportClassification` now treats that code as blocking unless `force:true`, because a
+  missing or mismatched word list would otherwise silently drop the main restriction check. The
+  refusal tells the user to rebuild the cut's audio stage (refreshing the digest) or to force the
+  export.
+
+## 29. W34: known baseline test failure (2026-11-30)
+
+- `profile_root::tests::linux_fences_the_dev_desktop_entry_the_icon_theme_and_the_stable_flatpak` fails on the untouched fork (a9429d82) with the same assertion, also with a clean HOME; left as is.
