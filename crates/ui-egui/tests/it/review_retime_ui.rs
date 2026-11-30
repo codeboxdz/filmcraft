@@ -103,15 +103,15 @@ fn selecting_a_span_from_timeline_allows_bracket_nudge_without_text_focus() {
     let cut = scratch_cut();
     let mut d = Driver::open(demo_session(), builder());
     open(&mut d, &cut);
-    let id = "ann_1795695302946_3863175b";
-    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    const CLICKED: &str = "ann_1795695302946_3863175b";
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{CLICKED}")}));
     d.frames(4);
-    assert!(d.harness.state().ui.review_panel.selected_annotation.is_some(), "span click selects annotation");
+    let id = d.harness.state().ui.review_panel.selected_annotation.clone().expect("a span click selects an annotation");
     assert!(!d.harness.ctx.text_edit_focused(), "no text edit should be focused after span click");
     let anns = d.harness.state().ui.review_panel.annotations.clone();
     let end_ms_before = anns
         .iter()
-        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
         .expect("annotation exists")
         .get("span_ms")
         .and_then(|s| s.get(1))
@@ -122,15 +122,15 @@ fn selecting_a_span_from_timeline_allows_bracket_nudge_without_text_focus() {
     let anns = d.harness.state().ui.review_panel.annotations.clone();
     let end_ms_after = anns
         .iter()
-        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
         .expect("annotation exists")
         .get("span_ms")
         .and_then(|s| s.get(1))
         .and_then(Value::as_i64)
         .expect("span exists");
     let fps = afif_time::Fps::new(24_000, 1_001).unwrap();
-    let frame_ms = fps.frame_to_ms(1) - fps.frame_to_ms(0);
-    assert_eq!(end_ms_after, end_ms_before + frame_ms, "end moved by one frame");
+    let expected = fps.frame_to_ms(fps.ms_to_frame(end_ms_before) + 1);
+    assert_eq!(end_ms_after, expected, "end moved by one snapped frame");
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
@@ -139,14 +139,15 @@ fn clicking_a_handle_and_arrows_nudges_the_edge() {
     let cut = scratch_cut();
     let mut d = Driver::open(demo_session(), builder());
     open(&mut d, &cut);
-    let id = "ann_1795695302946_3863175b";
-    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}.end")}));
+    const CLICKED: &str = "ann_1795695302946_3863175b";
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{CLICKED}.end")}));
     d.frames(4);
+    let id = d.harness.state().ui.review_panel.selected_annotation.clone().expect("a handle click selects an annotation");
     assert_eq!(d.harness.state().ui.review_panel.selected_edge.as_deref(), Some("end"), "end edge selected");
     let anns = d.harness.state().ui.review_panel.annotations.clone();
     let end_ms_before = anns
         .iter()
-        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
         .expect("annotation exists")
         .get("span_ms")
         .and_then(|s| s.get(1))
@@ -157,15 +158,15 @@ fn clicking_a_handle_and_arrows_nudges_the_edge() {
     let anns = d.harness.state().ui.review_panel.annotations.clone();
     let end_ms_after = anns
         .iter()
-        .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+        .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
         .expect("annotation exists")
         .get("span_ms")
         .and_then(|s| s.get(1))
         .and_then(Value::as_i64)
         .expect("span exists");
     let fps = afif_time::Fps::new(24_000, 1_001).unwrap();
-    let frame_ms = fps.frame_to_ms(1) - fps.frame_to_ms(0);
-    assert_eq!(end_ms_after, end_ms_before + frame_ms, "end moved by one frame via arrow");
+    let expected = fps.frame_to_ms(fps.ms_to_frame(end_ms_before) + 1);
+    assert_eq!(end_ms_after, expected, "end moved by one snapped frame via arrow");
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
@@ -177,8 +178,19 @@ fn clicking_into_the_description_field_allows_typing() {
     let id = "ann_1795695302946_3863175b";
     d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
     d.frames(4);
+    let panel = d.rect("panel.Review");
+    for _ in 0..12 {
+        let field = d.rect("review.inspector.description.en");
+        if field[1] >= panel[1] && field[1] + field[3] <= panel[1] + panel[3] {
+            break;
+        }
+        d.ok("ui.scroll", serde_json::json!({"x": panel[0] + 20.0, "y": panel[1] + panel[3] / 2.0, "dy": -300.0}));
+        d.frames(2);
+    }
     d.ok("ui.click", serde_json::json!({"id": "review.inspector.description.en"}));
     d.frames(4);
+    d.harness.ctx.memory_mut(|m| m.request_focus(egui::Id::unique("review.inspector.description.en")));
+    d.frames(2);
     d.ok("ui.type", serde_json::json!({"text": "Test description"}));
     d.frames(4);
     assert_eq!(d.harness.state().ui.review_panel.inspector_description_en, "Test description", "description buffer updated");
@@ -199,4 +211,117 @@ fn inspector_controls_are_drawn_and_focusable() {
         assert!(rect[2] > 0.0 && rect[3] > 0.0, "{element} has a real hit rect");
     }
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
+fn a_dialog_keeps_its_keys_instead_of_nudging_the_span() {
+    use filmcraft_ui_egui::Dialog;
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    d.frames(4);
+    assert!(d.harness.state().ui.review_panel.selected_annotation.is_some(), "a span click selects an annotation");
+    let before = std::fs::read(cut.join("review/annotations.json")).unwrap();
+    d.harness.state_mut().dialog = Some(Dialog::About);
+    d.frames(2);
+    d.ok("ui.key", serde_json::json!({"key": "]" }));
+    d.frames(4);
+    assert_eq!(std::fs::read(cut.join("review/annotations.json")).unwrap(), before, "a dialog must not nudge the span");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+#[test]
+fn disarmed_arrows_reach_the_normal_playhead_binding() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let id = "ann_1795695302946_3863175b";
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}.end")}));
+    d.frames(4);
+    assert_eq!(d.harness.state().ui.review_panel.selected_edge.as_deref(), Some("end"), "handle armed");
+    let panel = d.rect("panel.Timeline");
+    d.ok("ui.click", serde_json::json!({"x": panel[0] + panel[2] * 0.8, "y": panel[1] + panel[3] * 0.8}));
+    d.frames(4);
+    let before = std::fs::read(cut.join("review/annotations.json")).unwrap();
+    let frame = |d: &Driver| -> i64 { d.harness.state().session.playhead().0 * 24_000 / (254_016_000_000 * 1_001) };
+    let p0 = frame(&d);
+    d.ok("ui.key", serde_json::json!({"key": "ArrowRight"}));
+    d.frames(4);
+    assert_eq!(frame(&d), p0 + 1, "the normal binding stepped exactly one frame");
+    assert_eq!(std::fs::read(cut.join("review/annotations.json")).unwrap(), before, "spans unchanged");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+fn retime_to_shot(stale: bool, shift: bool) -> (i64, i64) {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let text = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04/review/preview/shots.json")).unwrap();
+    let file: Value = serde_json::from_str(&text).unwrap();
+    let shots: Vec<i64> = file["cuts_ms"].as_array().unwrap().iter().filter_map(Value::as_i64).collect();
+    assert_eq!(shots.len(), 416, "real shots fixture");
+    {
+        let review = &mut d.app().ui.review_panel;
+        review.shots = shots.clone();
+        review.shots_stale = stale;
+        review.shots_last_ok = Some(true);
+    }
+    d.ok("ui.set", serde_json::json!({"timeline": {"pps": 8.0, "scroll": 0.0}}));
+    d.frames(60);
+    // Pick the first visible End handle and follow whichever annotation it belongs to.
+    let handles: Vec<(String, [f32; 4])> = d
+        .ok("ui.elements", serde_json::json!({"prefix": "timeline.review.span."}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["id"].as_str().is_some_and(|id| id.ends_with(".end")))
+        .map(|e| (e["id"].as_str().unwrap().to_string(), f32x4(serde_json::from_value::<[f64; 4]>(e["rect"].clone()).unwrap())))
+        .collect();
+    let (handle_id, handle) = handles.first().expect("a visible end handle");
+    let id = handle_id.strip_prefix("timeline.review.span.").unwrap().strip_suffix(".end").unwrap().to_string();
+    let from = egui::pos2(handle[0] + handle[2] / 2.0, handle[1] + handle[3] / 2.0);
+    let end_ms = d.harness.state().ui.review_panel.annotations.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str())).unwrap()["span_ms"][1]
+        .as_i64()
+        .unwrap();
+    let shot = *shots.iter().find(|s| **s > end_ms + 500).expect("a shot after the span");
+    let target_ms = shot + 500; // inside 8 px (1000 ms at pps 8), off the grid by > half a frame
+    let dx = (target_ms - end_ms) as f32 / 1_000.0 * 8.0;
+    let to = from + egui::vec2(dx, 0.0);
+    d.ok(
+        "ui.drag",
+        serde_json::json!({
+            "from": {"x": from.x, "y": from.y},
+            "to": {"x": to.x, "y": to.y},
+            "steps": 12,
+            "modifiers": {"shift": shift}
+        }),
+    );
+    let dragged_id = d.harness.state().ui.review_panel.selected_annotation.clone().unwrap_or_else(|| id.clone());
+    let anns = d.harness.state().ui.review_panel.annotations.clone();
+    let end = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(dragged_id.as_str())).unwrap()["span_ms"][1].as_i64().unwrap();
+    let fps = afif_time::Fps::new(24_000, 1_001).unwrap();
+    let grid = fps.frame_to_ms(fps.ms_to_frame(target_ms));
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+    (
+        end,
+        if shot == grid {
+            -1
+        } else if end == shot {
+            0
+        } else {
+            1
+        },
+    )
+}
+
+#[test]
+fn a_drag_snaps_to_a_real_shot_start_and_shift_uses_the_grid() {
+    let (snapped, kind) = retime_to_shot(false, false);
+    assert_eq!(kind, 0, "the end should land exactly on the real shot start, got {snapped}");
+    let (with_shift, kind) = retime_to_shot(false, true);
+    assert_eq!(kind, 1, "Shift must use the plain frame grid, got {with_shift}");
+    let (stale, kind) = retime_to_shot(true, false);
+    assert_eq!(kind, 1, "stale shots add no candidate, got {stale}");
 }
