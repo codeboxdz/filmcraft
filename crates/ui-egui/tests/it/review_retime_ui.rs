@@ -107,7 +107,7 @@ fn selecting_a_span_from_timeline_allows_bracket_nudge_without_text_focus() {
     d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
     d.frames(4);
     assert!(d.harness.state().ui.review_panel.selected_annotation.is_some(), "span click selects annotation");
-    assert!(!d.harness.ctx().text_edit_focused(), "no text edit should be focused after span click");
+    assert!(!d.harness.ctx.text_edit_focused(), "no text edit should be focused after span click");
     let anns = d.harness.state().ui.review_panel.annotations.clone();
     let end_ms_before = anns.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).expect("annotation exists")
         .get("span_ms").and_then(|s| s.get(1)).and_then(Value::as_i64).expect("span exists");
