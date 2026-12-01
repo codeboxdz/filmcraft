@@ -64,8 +64,38 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_atomic(path, &bytes)
 }
 
+/// Refuse a path whose `review/` ancestor is a symlink. Walking stops at `review` so an unrelated
+/// symlink higher up (for example a platform's `/tmp`) does not reject an ordinary write.
+fn refuse_symlinked_review_ancestors(path: &Path) -> Result<()> {
+    let mut dir = path.parent();
+    while let Some(part) = dir {
+        if let Ok(meta) = std::fs::symlink_metadata(part) {
+            if meta.file_type().is_symlink() {
+                return Err(ReviewError::Write {
+                    path: path.to_path_buf(),
+                    source: std::io::Error::other(format!("{} is a symlink; refusing a write that would leave the cut", part.display())),
+                });
+            }
+        }
+        if part.file_name().is_some_and(|n| n == "review") {
+            break;
+        }
+        dir = part.parent();
+    }
+    Ok(())
+}
+
 /// Append one JSON line and fsync the file. Creates the parent directory if needed.
 pub fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    refuse_symlinked_review_ancestors(path)?;
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(ReviewError::Write {
+            path: path.to_path_buf(),
+            source: std::io::Error::other(format!("{} is a symlink; an append would follow it outside the cut", path.display())),
+        });
+    }
     let mut line = serde_json::to_vec(value).map_err(|source| ReviewError::Json { path: path.to_path_buf(), source })?;
     line.push(b'\n');
     let parent = path.parent().ok_or_else(|| ReviewError::Write { path: path.to_path_buf(), source: std::io::Error::other("file has no parent directory") })?;
@@ -106,6 +136,7 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>> {
 
 /// Atomic write: temp file in the same directory, fsync, rename. The temp is cleaned up on failure.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    refuse_symlinked_review_ancestors(path)?;
     let parent = path.parent().ok_or_else(|| ReviewError::Write { path: path.to_path_buf(), source: std::io::Error::other("file has no parent directory") })?;
     std::fs::create_dir_all(parent).map_err(|source| ReviewError::Write { path: parent.to_path_buf(), source })?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
@@ -200,6 +231,56 @@ mod tests {
         assert_eq!(v["a"], 1);
         let names: Vec<String> = fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["annotations.json".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_history_file_is_refused_without_touching_its_target() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("history-link");
+        let outside = dir.join("outside.jsonl");
+        fs::write(&outside, b"original\n").unwrap();
+        let ops = dir.join("review/history/ops-20261201.jsonl");
+        fs::create_dir_all(ops.parent().unwrap()).unwrap();
+        symlink(&outside, &ops).unwrap();
+        let err = append_jsonl(&ops, &serde_json::json!({"op": "create"})).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(fs::read(&outside).unwrap(), b"original\n", "the target outside the cut was untouched");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_review_directory_refuses_every_write() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("review-link");
+        let outside = dir.join("outside-review");
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, dir.join("review")).unwrap();
+        let ann = dir.join("review/annotations.json");
+        let err = write_json(&ann, &serde_json::json!({"a": 1})).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        let ops = dir.join("review/history/ops-20261201.jsonl");
+        let err = append_jsonl(&ops, &serde_json::json!({"op": "create"})).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert!(!outside.join("annotations.json").exists(), "the canonical target was untouched");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_annotations_file_is_replaced_and_its_target_is_untouched() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("annotations-link");
+        let outside = dir.join("outside.json");
+        fs::write(&outside, b"original").unwrap();
+        let ann = dir.join("review/annotations.json");
+        fs::create_dir_all(ann.parent().unwrap()).unwrap();
+        symlink(&outside, &ann).unwrap();
+        write_json(&ann, &serde_json::json!({"a": 1})).unwrap();
+        assert_eq!(fs::read(&outside).unwrap(), b"original", "the link's target was untouched");
+        assert!(fs::symlink_metadata(&ann).unwrap().file_type().is_file(), "the link was replaced by a regular file");
         let _ = fs::remove_dir_all(&dir);
     }
 
