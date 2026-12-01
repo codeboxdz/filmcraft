@@ -691,3 +691,18 @@ this was written against the code as read, with no compiler.
 ## 29. W34: known baseline test failure (2026-11-30)
 
 - `profile_root::tests::linux_fences_the_dev_desktop_entry_the_icon_theme_and_the_stable_flatpak` fails on the untouched fork (a9429d82) with the same assertion, also with a clean HOME; left as is.
+
+## 30. W36: intermittent full-suite test failures (2026-12-01)
+
+- `graphics::probe::tests::a_test_start_passes_fails_or_dies_as_its_lines_and_exit_say` and
+  `avi_tests::damaged_video_index_entries_lose_no_pictures`: 0/5 failures alone at baseline
+  (a9429d82) and 0/5 alone at cab56a97, both with the shared target dir. Each failed once in a full
+  parallel `cargo xtask ci` run at cab56a97 (probe: `Died(Report { … done: false }, Some(1))` at
+  `apps/filmcraft/src/graphics/probe/tests.rs:127`; AVI: `unrecognised format` at
+  `crates/codecs/src/avi_tests.rs:23`). No commit from 1e8bfd32..cab56a97 touches their code or the
+  crates they use. Not caused by our commits, left as is.
+- Real full-suite runs (`cargo test --workspace --lib --bins --tests --no-fail-fast`, shared target
+  dir, sequential): fails in full suite at baseline: graphics probe **1/2**, AVI **1/2**,
+  profile_root **2/2**; at HEAD (4f394583): graphics probe **0/1**, AVI **1/1**, profile_root
+  **1/1**. An unnamed `filmcraft-export --lib` target failure also appeared once in the HEAD full
+  suite; that crate passed 174/174 when run alone. AVI therefore fails at the baseline too: not ours.
