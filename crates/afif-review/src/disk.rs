@@ -69,13 +69,13 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 fn refuse_symlinked_review_ancestors(path: &Path) -> Result<()> {
     let mut dir = path.parent();
     while let Some(part) = dir {
-        if let Ok(meta) = std::fs::symlink_metadata(part) {
-            if meta.file_type().is_symlink() {
-                return Err(ReviewError::Write {
-                    path: path.to_path_buf(),
-                    source: std::io::Error::other(format!("{} is a symlink; refusing a write that would leave the cut", part.display())),
-                });
-            }
+        if let Ok(meta) = std::fs::symlink_metadata(part)
+            && meta.file_type().is_symlink()
+        {
+            return Err(ReviewError::Write {
+                path: path.to_path_buf(),
+                source: std::io::Error::other(format!("{} is a symlink; refusing a write that would leave the cut", part.display())),
+            });
         }
         if part.file_name().is_some_and(|n| n == "review") {
             break;
