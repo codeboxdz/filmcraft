@@ -34,14 +34,32 @@ fn cut_dir(p: &Value) -> crate::Result<PathBuf> {
 /// value). Reads use [`cut_dir`] and are not confined.
 pub(crate) fn write_dir(s: &Session, p: &Value) -> crate::Result<PathBuf> {
     let cut = cut_dir(p)?;
-    let Some(root) = s.automation_write_root.as_ref() else {
-        return Err(bad("review", "no automation write root configured"));
-    };
-    let inside = cut.canonicalize().unwrap_or_else(|_| cut.clone()).starts_with(root.canonicalize().unwrap_or_else(|_| root.clone()));
-    if !inside {
-        return Err(bad("review", format!("write refused: {} is outside the automation write root {}", cut.display(), root.display())));
+    let canonical = cut.canonicalize().unwrap_or_else(|_| cut.clone());
+    let explicit = s.automation_write_root.as_ref().is_some_and(|root| canonical.starts_with(root.canonicalize().unwrap_or_else(|_| root.clone())));
+    // An opened cut is its own root: equality, never a prefix, so a sibling or its parent is refused.
+    let opened = s.review_write_roots.iter().any(|root| root == &canonical);
+    if !explicit && !opened {
+        return Err(bad("review", format!("write refused: {} is not an opened Review cut and is outside the automation write root", cut.display())));
     }
     Ok(cut)
+}
+
+/// Register a cut opened in the Review panel as the only review-write root it grants. Called through
+/// the command registry so the UI and the control channel use the same state change.
+pub(crate) fn open_cut(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.openCut";
+    let Some(arg) = p.get("cutDir").and_then(Value::as_str) else {
+        return Err(bad(CMD, "need cutDir"));
+    };
+    let path = PathBuf::from(arg);
+    if !path.is_dir() {
+        return Err(bad(CMD, "cutDir must be a folder"));
+    }
+    let canonical = path.canonicalize().map_err(|e| bad(CMD, e.to_string()))?;
+    if !s.review_write_roots.contains(&canonical) {
+        s.review_write_roots.push(canonical.clone());
+    }
+    Ok(json!({"cutDir": canonical.to_string_lossy()}))
 }
 
 /// Read the cut's annotations and the validator's result. A query: writes nothing.
@@ -533,6 +551,36 @@ mod tests {
         }
         let issues = annotations(s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
         assert!(issues["issues"].is_array(), "the validator result is inline");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_opened_review_cut_is_writable_without_a_flag_but_its_neighbours_are_not() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-review-root-{nanos}"));
+        let cut = root.join("cut");
+        let sibling = root.join("sibling");
+        let neighbour = root.join("neighbour");
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04");
+        copy_dir(&fixture, &cut);
+        copy_dir(&fixture, &sibling);
+        copy_dir(&fixture, &neighbour);
+
+        let mut session = Session { automation_write_root: None, ..Default::default() };
+        let opened = session.execute("review.openCut", json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        assert!(opened["cutDir"].as_str().is_some(), "openCut returns the canonical cut");
+
+        let ann_path = cut.join("review/annotations.json");
+        let before = fs::read(&ann_path).unwrap();
+        let file: AnnotationsFile = serde_json::from_slice(&before).unwrap();
+        let id = file.annotations[0].id.clone();
+        session.execute("review.setState", json!({"cutDir": cut.to_str().unwrap(), "id": id, "state": "validated"})).unwrap();
+        assert_ne!(fs::read(&ann_path).unwrap(), before, "the opened cut is writable with no flag");
+
+        for other in [&sibling, &neighbour] {
+            let err = session.execute("review.setState", json!({"cutDir": other.to_str().unwrap(), "id": id, "state": "validated"})).unwrap_err().to_string();
+            assert!(err.contains("write refused"), "{err}");
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 

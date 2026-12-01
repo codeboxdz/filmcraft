@@ -565,6 +565,8 @@ pub struct Session {
     pub peaks_job: review::PeaksJob,
     /// Explicit allow-root for engine writes (`--automation-write-root` / `FILMCRAFT_AUTOMATION_WRITE_ROOT`).
     pub automation_write_root: Option<std::path::PathBuf>,
+    /// Canonical cut dirs opened in the Review panel; exactly these dirs are allowed for writes.
+    pub review_write_roots: Vec<std::path::PathBuf>,
     /// Shot detection progress and cancellation, owned by the session so it survives panels. It uses
     /// the same job type as the waveform (W25).
     pub shots_job: review::PeaksJob,
@@ -686,6 +688,7 @@ impl Session {
             tts_preview: None,
             peaks_job: review::PeaksJob::default(),
             automation_write_root: Some(std::env::var_os("FILMCRAFT_AUTOMATION_WRITE_ROOT").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)),
+            review_write_roots: Vec::new(),
             shots_job: review::PeaksJob::default(),
             tts_cache: Default::default(),
             trim_play: Default::default(),

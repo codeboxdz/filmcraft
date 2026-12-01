@@ -4286,6 +4286,7 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::paste_media::commands());
     v.extend(crate::script_commands::commands());
     // The Review panel's write and read actions (W3: panels only change state through commands).
+    v.push(cmd!("review.openCut", "Open Review Cut", [], None, r#"{"cutDir":path}"#, always, crate::review::open_cut));
     v.push(query!("review.annotations", "Review annotations", r#"{"cutDir":path}"#, crate::review::annotations));
     v.push(query!("review.validate", "Validate export", r#"{"cutDir":path,"includeUnvalidated":bool?}"#, crate::review::validate_export));
     v.push(cmd!(

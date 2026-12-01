@@ -398,7 +398,10 @@ fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         app.auto.add_response("review.open", &open, "Open the cut");
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if open.clicked() || enter {
-            start_load(state);
+            match app.session.execute("review.openCut", json!({"cutDir": state.cut_path.trim()})) {
+                Ok(_) => start_load(state),
+                Err(e) => state.message = e.to_string(),
+            }
         }
     });
     if state.loading {
