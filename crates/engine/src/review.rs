@@ -15,6 +15,9 @@ pub mod shots;
 
 pub use peaks::PeaksJob;
 
+/// Most recently opened cuts kept as write roots; opening a 17th evicts the oldest.
+const MAX_REVIEW_WRITE_ROOTS: usize = 16;
+
 use crate::commands::bad;
 use crate::{Result, Session};
 
@@ -52,11 +55,21 @@ pub(crate) fn open_cut(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "need cutDir"));
     };
     let path = PathBuf::from(arg);
-    if !path.is_dir() {
-        return Err(bad(CMD, "cutDir must be a folder"));
+    // The same predicate the library scan uses, not merely a folder with a review dir.
+    if !path.is_dir() || !afif_library::scan::is_cut_dir(&path) {
+        return Err(bad(CMD, "cutDir must be a cut folder with audio/derived hits"));
     }
     let canonical = path.canonicalize().map_err(|e| bad(CMD, e.to_string()))?;
+    // An explicit root only ever narrows: a cut outside it must not become writable.
+    if let Some(root) = s.automation_write_root.as_ref()
+        && !canonical.starts_with(root.canonicalize().unwrap_or_else(|_| root.clone()))
+    {
+        return Err(bad(CMD, format!("write refused: {} is outside the automation write root", path.display())));
+    }
     if !s.review_write_roots.contains(&canonical) {
+        if s.review_write_roots.len() >= MAX_REVIEW_WRITE_ROOTS {
+            s.review_write_roots.remove(0);
+        }
         s.review_write_roots.push(canonical.clone());
     }
     Ok(json!({"cutDir": canonical.to_string_lossy()}))
@@ -554,15 +567,75 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    fn scratch_real_cut(root: &Path, name: &str) -> PathBuf {
+        let cut = root.join(name);
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &cut);
+        fs::create_dir_all(cut.join("audio/derived")).unwrap();
+        fs::write(cut.join("audio/derived/hits.json"), b"{\"lang\":\"fr\",\"groups\":[]}").unwrap();
+        cut
+    }
+
+    #[test]
+    fn open_cut_refuses_a_plain_directory_and_a_cut_parent() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-open-cut-plain-{nanos}"));
+        let cut = scratch_real_cut(&root, "real");
+        let plain = root.join("plain");
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &plain);
+        let mut session = Session { automation_write_root: None, ..Default::default() };
+        let id = "ann_1795695302946_3863175b";
+        for bad in [&plain, &root] {
+            let err = session.execute("review.openCut", json!({"cutDir": bad.to_str().unwrap()})).unwrap_err().to_string();
+            assert!(err.contains("cut"), "{err}");
+        }
+        let err = session.execute("review.setState", json!({"cutDir": plain.to_str().unwrap(), "id": id, "state": "validated"})).unwrap_err().to_string();
+        assert!(err.contains("write refused"), "{err}");
+        session.execute("review.openCut", json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        session.execute("review.setState", json!({"cutDir": cut.to_str().unwrap(), "id": id, "state": "validated"})).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn open_cut_never_widens_an_explicit_root() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-open-cut-root-{nanos}"));
+        let allowed = scratch_real_cut(&root.join("allowed"), "cut");
+        let outside = scratch_real_cut(&root.join("outside"), "cut");
+        let mut session = Session { automation_write_root: Some(root.join("allowed")), ..Default::default() };
+        let err = session.execute("review.openCut", json!({"cutDir": outside.to_str().unwrap()})).unwrap_err().to_string();
+        assert!(err.contains("outside the automation write root"), "{err}");
+        assert!(session.review_write_roots.is_empty(), "a refused open registers nothing");
+        session.execute("review.openCut", json!({"cutDir": allowed.to_str().unwrap()})).unwrap();
+        assert_eq!(session.review_write_roots.len(), 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_seventeenth_opened_cut_replaces_the_oldest() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-open-cut-cap-{nanos}"));
+        let mut session = Session { automation_write_root: None, ..Default::default() };
+        let mut first = None;
+        for n in 0..17 {
+            let cut = scratch_real_cut(&root, &format!("cut-{n}"));
+            if n == 0 {
+                first = Some(cut.canonicalize().unwrap());
+            }
+            session.execute("review.openCut", json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        }
+        assert_eq!(session.review_write_roots.len(), 16);
+        assert!(!session.review_write_roots.contains(first.as_ref().unwrap()), "the oldest was evicted");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn an_opened_review_cut_is_writable_without_a_flag_but_its_neighbours_are_not() {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let root = std::env::temp_dir().join(format!("warncraft-review-root-{nanos}"));
-        let cut = root.join("cut");
+        let cut = scratch_real_cut(&root, "cut");
         let sibling = root.join("sibling");
         let neighbour = root.join("neighbour");
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04");
-        copy_dir(&fixture, &cut);
         copy_dir(&fixture, &sibling);
         copy_dir(&fixture, &neighbour);
 
