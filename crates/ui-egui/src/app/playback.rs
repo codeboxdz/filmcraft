@@ -408,6 +408,32 @@ mod export_recording_tests {
         app.end_preroll(0.0);
         assert!(app.playback.playing && app.session.voiceover.recording());
         assert!(app.session.mixrec.active(), "normal Edit playback still records automation");
+        // WC17: mode.export refuses unless a cut is loaded; this test is about the voiceover
+        // finishing on entering Export, not about the gate, so give it a loaded cut.
+        app.ui.review_panel.detail = Some(std::sync::Arc::new(afif_library::CutDetail {
+            summary: afif_library::CutSummary {
+                id: "cut".to_string(),
+                path: afif_library::CutPath::new(std::path::PathBuf::from("/tmp/cut")),
+                language: None,
+                video: None,
+                video_problem: None,
+                derived: afif_library::DerivedState::Verified,
+                hits_count: 0,
+                events_count: 0,
+                has_quality: false,
+                stale: false,
+                wordlist_stamp: None,
+                subtitle_stamp: None,
+            },
+            hits: None,
+            visual_hits: None,
+            events: None,
+            quality: None,
+            preview: afif_library::PreviewFiles { proxy: None, peaks: None, sprite: None },
+            peaks: None,
+            stages: Vec::new(),
+            problems: Vec::new(),
+        }));
         let ctx = egui::Context::default();
         crate::menus::invoke(&mut app, &ctx, "mode.export", json!({})).unwrap();
         assert_eq!(app.ui.mode, state::Mode::Export);

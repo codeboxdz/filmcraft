@@ -644,10 +644,19 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
             return Ok(Value::Null);
         }
         "mode.edit" => {
+            // WC17: Edit needs a loaded cut; the Library is where one is picked.
+            if !crate::panels::library::cut_loaded(app) {
+                app.ui.status = tl!("Select a cut in Library first.").to_string();
+                return Ok(Value::Null);
+            }
             app.ui.mode = Mode::Edit;
             return Ok(Value::Null);
         }
         "mode.export" => {
+            if !crate::panels::library::cut_loaded(app) {
+                app.ui.status = tl!("Select a cut in Library first.").to_string();
+                return Ok(Value::Null);
+            }
             app.set_mode(Mode::Export);
             return Ok(Value::Null);
         }

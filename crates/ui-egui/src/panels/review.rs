@@ -27,7 +27,7 @@ pub enum Tab {
     Visual,
 }
 
-type Slot = Arc<Mutex<Option<Result<Arc<CutDetail>, String>>>>;
+pub(crate) type Slot = Arc<Mutex<Option<Result<Arc<CutDetail>, String>>>>;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -149,6 +149,14 @@ fn poll(app: &mut FilmcraftApp, state: &mut State, ctx: &egui::Context) {
     }
 }
 
+/// Finishes a load that the Library page started. The Library page draws while this panel may not,
+/// and a load is only completed by polling, so the Library page polls on this panel's behalf.
+pub(crate) fn poll_load(app: &mut FilmcraftApp, ctx: &egui::Context) {
+    let mut state = std::mem::take(&mut app.ui.review_panel);
+    poll(app, &mut state, ctx);
+    app.ui.review_panel = state;
+}
+
 fn start_load(state: &mut State) {
     let path = PathBuf::from(state.cut_path.trim());
     if state.cut_path.trim().is_empty() {
@@ -168,6 +176,14 @@ fn start_load(state: &mut State) {
             .map_err(|_| "Reading the cut failed unexpectedly.".to_string());
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
     });
+}
+
+/// WC17: Library selection loads a cut exactly like the panel's Open did — the same command, the
+/// same load, the same poll. The Library panel owns the click; the Review panel owns the cut.
+pub(crate) fn load_selected(app: &mut FilmcraftApp, state: &mut State, cut_dir: &str) {
+    state.cut_path = cut_dir.to_string();
+    let _ = app.session.execute("review.openCut", json!({"cutDir": cut_dir}));
+    start_load(state);
 }
 
 /// Imports the cut's preview video and opens it as a sequence, so the Program monitor shows it.
@@ -390,20 +406,7 @@ pub(crate) fn seek_ms(app: &mut FilmcraftApp, ms: i64) {
 }
 
 fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 70.0).max(80.0);
-        let field = ui.add(egui::TextEdit::singleline(&mut state.cut_path).hint_text("Cut folder").desired_width(width));
-        app.auto.add_response("review.cutPath", &field, "Cut folder");
-        let open = ui.add_enabled(!state.loading, egui::Button::new("Open"));
-        app.auto.add_response("review.open", &open, "Open the cut");
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if open.clicked() || enter {
-            match app.session.execute("review.openCut", json!({"cutDir": state.cut_path.trim()})) {
-                Ok(_) => start_load(state),
-                Err(e) => state.message = e.to_string(),
-            }
-        }
-    });
+    // WC17: the cut folder is chosen in the Library; the Review header keeps the load's status.
     if state.loading {
         ui.label("Reading the cut…");
     }
@@ -964,6 +967,13 @@ fn rows(d: &CutDetail, tab: Tab) -> Vec<Row> {
     };
     rows.sort_by_key(|r| r.start_ms.unwrap_or(i64::MAX));
     rows
+}
+
+/// The list row a hit id belongs to, in the tab that lists its layer, so a click on a hit lane span
+/// can select the row as well and Make annotation stays one click away.
+pub(crate) fn hit_row_index(d: Option<&CutDetail>, tab: Tab, hit_ref: &str) -> Option<usize> {
+    let d = d?;
+    rows(d, tab).into_iter().position(|r| r.hit_ref.as_deref() == Some(hit_ref))
 }
 
 fn event_row(e: &Event) -> Row {

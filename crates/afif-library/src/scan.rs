@@ -98,7 +98,7 @@ pub struct PendingCut {
 }
 
 /// The result of scanning a library folder.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct LibraryScan {
     pub root: CutPath,
     /// Sorted by id.

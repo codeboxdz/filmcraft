@@ -445,6 +445,9 @@ pub struct UiState {
     pub markers_panel: crate::panels::markers_panel::State,
     #[serde(default)]
     pub review_panel: crate::panels::review::State,
+    /// WC17: the Library page's scan and selection.
+    #[serde(default)]
+    pub library: crate::panels::library::LibraryState,
     #[serde(skip)]
     pub palette_manager: Option<crate::panels::palette_manager::Draft>,
     #[serde(skip)]
@@ -1018,6 +1021,7 @@ impl Default for UiState {
             marker_properties: None,
             markers_panel: Default::default(),
             review_panel: Default::default(),
+            library: crate::panels::library::LibraryState::default(),
             palette_manager: None,
             custom_label_color: None,
             language: crate::i18n::Language::default(),

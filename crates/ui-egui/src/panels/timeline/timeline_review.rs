@@ -74,6 +74,13 @@ fn handle_rects(rect: Rect) -> (Rect, Rect) {
     (Rect::from_min_max(rect.min, pos2(rect.min.x + w, rect.max.y)), Rect::from_min_max(pos2(rect.max.x - w, rect.min.y), rect.max))
 }
 
+/// Hover copy for one machine hit in the hit lane. A machine hit is read-only until it becomes an
+/// annotation, so the affordance is to select it and press Make annotation; a hit that already has
+/// an annotation is the owner's to retime.
+fn hit_hover_text(hit: &HitSpan) -> String {
+    if hit.annotated { tl!("Already annotated").to_string() } else { tl!("Machine hit. Select it and press Make annotation to edit its span.").to_string() }
+}
+
 /// A retime drag in progress. `preview` is only drawn; `original` is restored on Escape.
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewDrag {
@@ -584,11 +591,15 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
     for hit in hit_spans(app) {
         let Some(rect) = hit_rect(app, layout, hit_band.min.y, &hit, 0.0) else { continue };
         let id = format!("timeline.hits.span.{id}", id = hit.id);
-        let response = ui.interact(rect, egui::Id::unique(&id), Sense::click());
+        let response = ui.interact(rect, egui::Id::unique(&id), Sense::click()).on_hover_text(hit_hover_text(&hit));
         app.auto.add_response(&id, &response, &hit.id);
         if response.clicked() {
             app.ui.review_panel.selected_hit = Some(hit.id.clone());
             app.ui.review_panel.selected_annotation = None;
+            // A lane click selects the row too, so Make annotation is one click away.
+            if let Some(index) = crate::panels::review::hit_row_index(app.ui.review_panel.detail.as_deref(), app.ui.review_panel.tab, &hit.id) {
+                app.ui.review_panel.selected = Some(index);
+            }
             crate::panels::review::seek_ms(app, hit.start_ms);
         }
     }
@@ -683,6 +694,18 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hit_hover_text_asks_for_make_annotation_on_a_machine_hit() {
+        let hit = HitSpan { annotated: false, ..Default::default() };
+        assert!(hit_hover_text(&hit).contains("Make annotation"), "{}", hit_hover_text(&hit));
+    }
+
+    #[test]
+    fn hit_hover_text_names_annotated_hits_already_annotated() {
+        let hit = HitSpan { annotated: true, ..Default::default() };
+        assert_eq!(hit_hover_text(&hit), "Already annotated");
+    }
 
     #[test]
     fn nearest_shot_is_binary_searched_and_tolerance_bounded() {

@@ -254,6 +254,105 @@ fn disarmed_arrows_reach_the_normal_playhead_binding() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+const HIT_ID: &str = "vhit_wc16affordance";
+
+/// A loaded hit lane for one machine hit, so the hit-lane affordances can be driven headlessly.
+fn hit_detail() -> afif_library::CutDetail {
+    afif_library::CutDetail {
+        summary: afif_library::CutSummary {
+            id: "fr-stranger-things-s01e04-fr-stranger-things-s01e04".to_string(),
+            path: afif_library::CutPath::new(PathBuf::from("/tmp/warncraft-hits")),
+            language: Some("fr".to_string()),
+            video: None,
+            video_problem: None,
+            derived: afif_library::DerivedState::Verified,
+            hits_count: 1,
+            events_count: 0,
+            has_quality: false,
+            stale: false,
+            wordlist_stamp: None,
+            subtitle_stamp: None,
+        },
+        hits: Some(afif_library::HitsLayer {
+            lang: Some("fr".to_string()),
+            wordlist: None,
+            wordlist_file: None,
+            subtitle: None,
+            taxonomy_version: Some("0.2".to_string()),
+            rubric_version: None,
+            model: None,
+            groups: vec![afif_library::HitGroup {
+                id: Some(HIT_ID.to_string()),
+                category: Some("profanity".to_string()),
+                start_ms: Some(2_000),
+                end_ms: Some(2_500),
+                seg_start_ms: None,
+                seg_end_ms: None,
+                tier: Some(1),
+                count: Some(1),
+                agree: None,
+                found_by: Vec::new(),
+                timing: Some("word".to_string()),
+                timing_untrusted: false,
+                flags: Vec::new(),
+                status: Some("review".to_string()),
+                status_basis: None,
+                restricted: false,
+                entries: Vec::new(),
+                text: Default::default(),
+                locate: None,
+                located: Vec::new(),
+                sub_state: None,
+                review: None,
+                score: None,
+                label: None,
+            }],
+            skipped: 0,
+        }),
+        visual_hits: None,
+        events: None,
+        quality: None,
+        preview: afif_library::PreviewFiles { proxy: None, peaks: None, sprite: None },
+        peaks: None,
+        stages: Vec::new(),
+        problems: Vec::new(),
+    }
+}
+
+#[test]
+fn clicking_a_machine_hit_selects_its_row_and_make_annotation_creates_one() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    {
+        let detail = hit_detail();
+        let review = &mut d.harness.state_mut().ui.review_panel;
+        review.cut_path = cut.to_string_lossy().to_string();
+        review.detail = Some(Arc::new(detail));
+        review.tab = filmcraft_ui_egui::panels::review::Tab::Hits;
+        review.annotations = Vec::new();
+    }
+    d.frames(6);
+    let want = format!("timeline.hits.span.{HIT_ID}");
+    let hits = d.elements("timeline.hits.span.");
+    assert!(hits.iter().any(|e| e["id"].as_str() == Some(want.as_str())), "the hit span registers for the control channel: {hits:?}");
+    // A lane click selects the hit and its list row, so Make annotation is one click away.
+    d.ok("ui.click", serde_json::json!({"id": want}));
+    d.frames(4);
+    assert_eq!(d.harness.state().ui.review_panel.selected_hit.as_deref(), Some(HIT_ID), "a lane click selects the hit");
+    assert_eq!(d.harness.state().ui.review_panel.selected, Some(0), "the lane click selects the hit's list row");
+    // The affordance arms straight from the selected row.
+    d.ok("ui.click", serde_json::json!({"id": "review.makeAnnotation"}));
+    d.frames(4);
+    let created = d.exec("review.annotations", serde_json::json!({"cutDir": cut.to_string_lossy()}));
+    let anns = created["annotations"].as_array().cloned().unwrap_or_default();
+    assert!(
+        anns.iter().filter_map(|a| a.get("evidence").and_then(Value::as_array)).flatten().any(|x| x.as_str() == Some(&format!("hit:{HIT_ID}"))),
+        "Make annotation created the hit annotation: {created}"
+    );
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 fn retime_to_shot(stale: bool, shift: bool) -> (i64, i64) {
     let cut = scratch_cut();
     let mut d = Driver::open(demo_session(), builder());

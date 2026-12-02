@@ -42,24 +42,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         app.ui.mode = Mode::Import;
     }
     x = home.max.x + 16.0;
-    // Mode tabs (14 pt; active = primary text with a 2 pt underline under the label)
-    for (m, label, shown) in [(Mode::Import, "Import", tl!("Import")), (Mode::Edit, "Edit", tl!("Edit")), (Mode::Export, "Export", tl!("Export"))] {
-        let active = app.ui.mode == m;
-        let galley = p.layout_no_wrap(shown.to_string(), Tokens::ui(14.0), if active { t.tab_text_active } else { t.tab_text });
-        let r = Rect::from_min_size(pos2(x - 6.0, rect.min.y + 6.0), vec2(galley.size().x + 12.0, rect.height() - 12.0));
-        let resp = ui.interact(r, egui::Id::unique(("mode", label)), Sense::click());
-        app.auto.add(&format!("header.mode.{}", label.to_ascii_lowercase()), r, label);
-        let col = if active || resp.hovered() { t.tab_text_active } else { t.tab_text };
-        let gw = galley.size().x;
-        p.galley_with_override_text_color(pos2(x, rect.center().y - galley.size().y / 2.0), galley, col);
-        if active {
-            p.line_segment([pos2(x, rect.min.y + 29.0), pos2(x + gw, rect.min.y + 29.0)], Stroke::new(2.0, t.tab_text_active));
-        }
-        if resp.clicked() {
-            app.set_mode(m);
-        }
-        x += gw + 24.0;
-    }
+    // Mode tabs (14 pt; active = primary text with a 2 pt underline under the label).
+    let x = mode_tabs(app, ui, &p, rect, t, x);
     let mut left_end = x;
     // In-window menus when there is no native menu bar.
     if app.ui.show_menu_bar {
@@ -202,6 +186,39 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             ui.ctx().data_mut(|d| d.insert_temp(popup_id, false));
         }
     }
+}
+
+/// The mode tabs. WC17: Edit and Export are greyed until a cut is loaded; Library is the first
+/// tab and always open. Returns the x past the last tab.
+fn mode_tabs(app: &mut FilmcraftApp, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, t: Tokens, mut x: f32) -> f32 {
+    for (m, label, shown) in [(Mode::Import, "Import", tl!("Import")), (Mode::Edit, "Edit", tl!("Edit")), (Mode::Export, "Export", tl!("Export"))] {
+        let active = app.ui.mode == m;
+        let galley = p.layout_no_wrap(shown.to_string(), Tokens::ui(14.0), if active { t.tab_text_active } else { t.tab_text });
+        let r = Rect::from_min_size(pos2(x - 6.0, rect.min.y + 6.0), vec2(galley.size().x + 12.0, rect.height() - 12.0));
+        let can = m == Mode::Import || crate::panels::library::cut_loaded(app);
+        let mut resp = ui.interact(r, egui::Id::unique(("mode", label)), Sense::click());
+        if !can {
+            resp = resp.on_hover_text(tl!("Select a cut in Library first."));
+        }
+        app.auto.add(&format!("header.mode.{}", label.to_ascii_lowercase()), r, label);
+        let col = if !can {
+            t.text_dim
+        } else if active || resp.hovered() {
+            t.tab_text_active
+        } else {
+            t.tab_text
+        };
+        let gw = galley.size().x;
+        p.galley_with_override_text_color(pos2(x, rect.center().y - galley.size().y / 2.0), galley, col);
+        if active {
+            p.line_segment([pos2(x, rect.min.y + 29.0), pos2(x + gw, rect.min.y + 29.0)], Stroke::new(2.0, t.tab_text_active));
+        }
+        if can && resp.clicked() {
+            app.set_mode(m);
+        }
+        x += gw + 24.0;
+    }
+    x
 }
 
 #[cfg(test)]

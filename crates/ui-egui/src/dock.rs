@@ -45,10 +45,12 @@ pub enum PanelKind {
     ProjectNotes,
     /// Warncraft: the machine layer of one cut (events, hits, visual hits) as a clickable list.
     Review,
+    /// Warncraft: WC17 — the Library page over the scanned library root (the old Import screen).
+    Library,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 30] = [
+    pub const ALL: [PanelKind; 31] = [
         PanelKind::Project,
         PanelKind::MediaBrowser,
         PanelKind::Libraries,
@@ -79,6 +81,7 @@ impl PanelKind {
         PanelKind::Timecode,
         PanelKind::ProjectNotes,
         PanelKind::Review,
+        PanelKind::Library,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -112,6 +115,7 @@ impl PanelKind {
             PanelKind::Timecode => "Timecode",
             PanelKind::ProjectNotes => "Project Notes",
             PanelKind::Review => "Review",
+            PanelKind::Library => "Library",
         }
     }
     pub fn id(self) -> String {

@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 /// A path that serializes as text (lossily for a non-UTF-8 name), so a strange file name can never
 /// make the control channel or a view-model fail to serialize. Use [`CutPath::as_path`] to open it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct CutPath(PathBuf);
 
 impl CutPath {
