@@ -23,6 +23,7 @@ macro_rules! uic {
 
 pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("review.loadTestHits", "Synthetic hit load test", [], None),
+    uic!("library.setRoot", "Set Library Folder", [], None),
     uic!("window.dockAction", "Docking Action", [], None),
     uic!("window.dockPanel", "Dock Panel", [], None),
     uic!("window.floatPanel", "Undock Panel", [], None),
@@ -660,6 +661,16 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
             app.set_mode(Mode::Export);
             return Ok(Value::Null);
         }
+        // The Library's Change… in command form: the saved state is written at once, so the control
+        // channel and the picker leave the same file behind.
+        "library.setRoot" => {
+            let Some(root) = params.get("path").and_then(Value::as_str) else {
+                return Err("library.setRoot needs a path".to_string());
+            };
+            crate::panels::library::set_root(app, root);
+            return Ok(json!({"root": app.ui.library.root}));
+        }
+
         "app.checkForUpdates" => {
             let _ = crate::updates_ui::check(app);
             return Ok(serde_json::Value::Null);

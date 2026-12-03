@@ -3,7 +3,7 @@
 //! cards. Selecting a processed card loads the cut through the Review panel's own load path;
 //! nothing here launches a job or writes to disk.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, Rect, Sense, vec2};
@@ -20,6 +20,12 @@ pub type LibrarySlot = Arc<Mutex<Option<LibraryScan>>>;
 
 /// The status the Edit and Export surfaces show while no cut is loaded (WC17 tab gating).
 pub const NO_CUT_STATUS: &str = "Select a cut in Library first.";
+
+/// The library state file, beside `preferences.json` in the data directory.
+pub const LIBRARY_FILE: &str = "library.json";
+
+/// The library root override: wins over the saved value and Warnwatch's setting when set.
+pub const ROOT_OVERRIDE_ENV: &str = "WARNCRAFT_LIBRARY_ROOT";
 
 const CARD_H: f32 = 76.0;
 const PENDING_H: f32 = 60.0;
@@ -58,26 +64,102 @@ pub struct LibraryState {
 }
 
 impl LibraryState {
-    /// The library root to scan: the one remembered here, else Warnwatch's own setting when it
-    /// exists (read only, never written), else nothing to scan yet.
+    /// The library root to scan: `WARNCRAFT_LIBRARY_ROOT` when set (an override, never saved),
+    /// else the one remembered here, else Warnwatch's own setting when it exists (read only, never
+    /// written), else nothing to scan yet.
     pub fn effective_root(&self) -> String {
+        if let Some(over) = env_root(ROOT_OVERRIDE_ENV) {
+            return over;
+        }
         let remembered = self.root.trim();
         if !remembered.is_empty() {
             return remembered.to_string();
         }
-        // Warnwatch keeps `library_root` in its own settings file (Tauri's app config dir for the
-        // identifier com.warnwatch.app). Read only: this app never writes there.
-        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-        if let Some(dir) = config
-            && let Ok(text) = std::fs::read_to_string(dir.join("com.warnwatch.app").join("settings.json"))
-            && let Ok(v) = serde_json::from_str::<Value>(&text)
-            && let Some(root) = v.get("library_root").and_then(Value::as_str)
-            && !root.is_empty()
-        {
-            return root.to_string();
-        }
-        String::new()
+        warnwatch_root().unwrap_or_default()
     }
+
+    /// Read the remembered state. An absent or unreadable file is the default state, never an
+    /// error: the Library stays usable and the next Change… writes a fresh one.
+    pub fn load(path: &Path) -> Self {
+        use std::io::Read as _;
+        const MAX_BYTES: u64 = 64 * 1024;
+        let Some(bytes) = std::fs::File::open(path).ok().and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+            (bytes.len() as u64 <= MAX_BYTES).then_some(bytes)
+        }) else {
+            return Self::default();
+        };
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
+    /// Write the remembered state atomically (a temporary file then a rename), so a kill in the
+    /// middle of a save cannot leave a truncated file.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(tmp, path)
+    }
+}
+
+/// `WARNCRAFT_LIBRARY_ROOT` / an env value as a usable folder, or `None` when unset or empty.
+fn env_root(name: &str) -> Option<String> {
+    let value = std::env::var_os(name)?;
+    let value = value.to_string_lossy();
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Warnwatch's `library_root` in its own settings file (Tauri's app config dir for the identifier
+/// com.warnwatch.app). Read only: this app never writes there.
+fn warnwatch_root() -> Option<String> {
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let text = std::fs::read_to_string(config.join("com.warnwatch.app").join("settings.json")).ok()?;
+    let v = serde_json::from_str::<Value>(&text).ok()?;
+    let root = v.get("library_root").and_then(Value::as_str)?;
+    (!root.trim().is_empty()).then(|| root.to_string())
+}
+
+/// Where the remembered library state lives: beside `preferences.json` in the data directory.
+pub fn state_path(session: &filmcraft_engine::Session) -> Option<PathBuf> {
+    session.prefs_path.as_ref().and_then(|p| p.parent()).map(|d| d.join(LIBRARY_FILE))
+}
+
+/// Read the remembered Library state at launch.
+pub fn load_state(session: &filmcraft_engine::Session) -> LibraryState {
+    state_path(session).map(|path| LibraryState::load(&path)).unwrap_or_default()
+}
+
+/// Save the remembered Library state now. Called as soon as the root changes, so a crash or
+/// Ctrl+C right after Change… keeps it; it never waits for a clean exit.
+pub fn save_state(app: &FilmcraftApp) {
+    let Some(path) = state_path(&app.session) else { return };
+    if let Err(e) = app.ui.library.save(&path) {
+        log::warn!("saving the library root: {e}");
+    }
+}
+
+/// Change the library root and save it at once, then let the next frame scan it.
+pub fn set_root(app: &mut FilmcraftApp, root: &str) {
+    app.ui.library.root = root.trim().to_string();
+    app.ui.library.scanned = false;
+    save_state(app);
+}
+
+/// True when the effective library root is outside the engine's write root, so the review writes
+/// this library needs will be refused. Mirrors `engine::review::write_dir`'s confinement.
+pub fn outside_write_root(effective: &str, write_root: &Path) -> bool {
+    if effective.trim().is_empty() {
+        return false;
+    }
+    let library = PathBuf::from(effective);
+    let library = library.canonicalize().unwrap_or(library);
+    let guard = write_root.canonicalize().unwrap_or_else(|_| write_root.to_path_buf());
+    !library.starts_with(guard)
 }
 
 /// Scan the library into [`LibraryState`]; the UI thread only starts the worker and polls the slot.
@@ -172,17 +254,17 @@ fn first_scan(app: &mut FilmcraftApp) {
 fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         let root = app.ui.library.effective_root();
-        let shown = if root.is_empty() { "No library folder yet".to_string() } else { root };
-        ui.label(egui::RichText::new(shown).color(app.tokens.text_dim));
+        let shown = if root.is_empty() { "No library folder yet".to_string() } else { root.clone() };
+        let shown_resp = ui.label(egui::RichText::new(&shown).color(app.tokens.text_dim));
+        app.auto.add_response("library.root", &shown_resp, &shown);
         let change = ui.add(egui::Button::new(tl!("Change…")));
         app.auto.add_response("library.change", &change, tl!("Change…"));
         if change.clicked() {
-            let at = Some(app.ui.library.effective_root());
+            let at = Some(root.clone());
             let opened = app.pick(FileDialog::Folder { at }, |app, paths| {
                 if let Some(first) = paths.first() {
-                    app.ui.library.root = first.clone();
-                    // The next frame scans the new folder.
-                    app.ui.library.scanned = false;
+                    // Saved now, not on exit: a crash or Ctrl+C right after keeps the folder.
+                    set_root(app, first);
                 }
                 Ok(serde_json::Value::Null)
             });
@@ -196,6 +278,14 @@ fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
             scan(app);
         }
     });
+    // The write guard will refuse this library's review writes: say so here, not when a save fails.
+    if let Some(guard) = app.session.automation_write_root.as_ref()
+        && outside_write_root(&app.ui.library.effective_root(), guard)
+    {
+        let text = "edits will be refused: this library is outside the write root";
+        let warning = ui.label(egui::RichText::new(text).color(app.tokens.danger));
+        app.auto.add_response("library.writeRootWarning", &warning, text);
+    }
 }
 
 fn view_switch(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
@@ -350,4 +440,40 @@ fn select_cut(app: &mut FilmcraftApp, cut: &CutSummary) {
     review.detail = None;
     crate::panels::review::load_selected(app, &mut review, &cut.path.display_string());
     app.ui.review_panel = review;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("warncraft-library-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        dir
+    }
+
+    #[test]
+    fn a_changed_root_reloads_from_the_saved_state() {
+        let dir = scratch("root");
+        let path = dir.join(LIBRARY_FILE);
+        let state = LibraryState { root: dir.join("work").to_string_lossy().into_owned(), view: "unprocessed".to_string(), ..LibraryState::default() };
+        state.save(&path).unwrap_or_else(|e| panic!("{e}"));
+        let restored = LibraryState::load(&path);
+        assert_eq!(restored.root, state.root);
+        assert_eq!(restored.view, state.view);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_library_outside_the_write_root_is_flagged() {
+        let dir = scratch("guard");
+        let inside = dir.join("work");
+        let outside = dir.join("elsewhere");
+        std::fs::create_dir_all(&inside).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&outside).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!outside_write_root(&inside.to_string_lossy(), &dir));
+        assert!(outside_write_root(&outside.to_string_lossy(), &inside));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

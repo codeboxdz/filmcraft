@@ -26,11 +26,13 @@ impl FilmcraftApp {
         let workspaces =
             session.prefs_path.as_ref().and_then(|p| p.parent()).map(|d| dock::WorkspacePrefs::load(&d.join(dock::WORKSPACES_FILE))).unwrap_or_default();
         let language = i18n::Language::parse(&session.prefs.general.interface_language).unwrap_or_default();
+        // The Library remembers its folder and view in the data directory, saved as soon as they change.
+        let library = panels::library::load_state(&session);
         let ime_document_epoch = session.document_epoch;
         let ime_active_sequence = session.state.active_sequence;
         Self {
             session,
-            ui: UiState { language, ..UiState::default() },
+            ui: UiState { language, library, ..UiState::default() },
             tokens: Tokens::for_kind(ThemeKind::Dark),
             frames,
             scope_worker: scope_worker::ScopeWorker::new(),
