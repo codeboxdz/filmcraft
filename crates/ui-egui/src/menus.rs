@@ -22,6 +22,7 @@ macro_rules! uic {
 }
 
 pub const UI_COMMANDS: &[UiCommand] = &[
+    uic!("review.newAnnotation", "New Annotation", [], Some("Cmd+Shift+N")),
     uic!("review.loadTestHits", "Synthetic hit load test", [], None),
     uic!("library.setRoot", "Set Library Folder", [], None),
     uic!("window.dockAction", "Docking Action", [], None),
@@ -670,6 +671,9 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
             };
             crate::panels::library::set_root(app, root);
             return Ok(json!({"root": app.ui.library.root}));
+        }
+        "review.newAnnotation" => {
+            return crate::panels::review::create_from_command(app);
         }
 
         "app.checkForUpdates" => {

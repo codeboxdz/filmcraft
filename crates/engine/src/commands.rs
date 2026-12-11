@@ -4311,7 +4311,7 @@ fn build() -> Vec<CommandSpec> {
         "New Annotation",
         [],
         None,
-        r#"{"cutDir":path,"topic":str,"startMs":int,"endMs":int,"locale":str?,"cutDurationMs":int?}"#,
+        r#"{"cutDir":path,"topic":str,"startMs":int,"endMs":int,"tier":1|2|3|4?,"locale":str?,"cutDurationMs":int?}"#,
         always,
         crate::review::create_annotation
     ));

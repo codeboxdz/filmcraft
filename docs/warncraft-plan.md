@@ -860,4 +860,31 @@ Decisions (Warnwatch's model, ported from `render.rs`/`profile.rs`):
   overlays); both lists now carry explicit `id_salt`s. Mute audibility cannot be checked
   headlessly — the zeroing is unit-tested at the mix wrapper.
 
+## 35. WC18 open points closed: tier control, shortcut, default tier (2026-12-11)
+
+The three undecided points from §31, resolved against Warnwatch's Studio:
+
+- **Default tier (compared, was wrong):** Studio's new-annotation draft starts at tier **2**
+  (`AnnotatePanel.tsx` `setDraft({tier: 2, …})`); `afif-review`'s create default is tier 1.
+  `review.createAnnotation` now defaults to tier 2 and accepts an optional `tier` (1–4, refused
+  outside), so hand-made annotations match Studio without the panel passing anything.
+- **Tier control:** the Inspector gains Studio's `t1`–`t4` segmented buttons beside the tier
+  label (`review.inspector.tier.{n}`), enabled except for the current tier, writing through
+  `review.updateAnnotation` like every other Inspector control. A hand-made annotation is no
+  longer stuck at its starting tier.
+- **Shortcut:** `review.newAnnotation` is a registered UI command bound to **Cmd/Ctrl+Shift+N**
+  (free in both preset tables; Cmd+N, Cmd+Alt+N and Alt+N stay taken), rebindable in Shortcuts
+  like every UI command, dispatching to the same creation path as the button. The keys.rs chord
+  test now pins it (Cmd+Shift+N is New Annotation, not New Sequence).
+- **Verified:** engine tier tests (explicit tier 4 taken, 0/5/9 refused with no write; default
+  now asserts 2); panel tests for the tier buttons and for the real key chord (raw press events
+  through the harness shortcut path). Engine lib 1002 passed, ui-egui integration 882 passed /
+  8 ignored, ui lib 415 passed, clippy `-D warnings` and fmt clean.
+- **Live check (2026-12-11)** on a throwaway reflink copy (deleted after; `work/` identical to
+  its snapshot): Inspector showed `Profanity · tier 1 [t1][t2][t3][t4]`; clicking `t3` retiered
+  the annotation 1 → 3 in `annotations.json`. Choosing Violence › Fistfights in the topic menu
+  and pressing Cmd+Shift+N at frame 1000 created a selected draft `violence.fighting` tier 2,
+  span `[41708, 43710]` ms, French description — the button's exact result by keyboard.
+
+
 

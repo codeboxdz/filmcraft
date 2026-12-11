@@ -988,6 +988,22 @@ pub(crate) fn refresh_patches(app: &mut FilmcraftApp, state: &mut State) {
     }
 }
 
+/// `review.newAnnotation` (the New annotation button's command form, bound to Cmd/Ctrl+Shift+N):
+/// make one annotation from the panel's chosen topic when a cut and its sequence are open.
+pub(crate) fn create_from_command(app: &mut FilmcraftApp) -> Result<Value, String> {
+    let mut state = std::mem::take(&mut app.ui.review_panel);
+    let ready = state.detail.is_some() && app.session.active_sequence().is_some() && afif_taxonomy::exists(&state.new_topic);
+    if ready {
+        create_annotation(app, &mut state);
+    }
+    app.ui.review_panel = state;
+    if ready {
+        Ok(json!({"created": true}))
+    } else {
+        Err("New annotation needs an open cut with its sequence and a chosen topic in the Review panel.".to_string())
+    }
+}
+
 /// Does this annotation's hit evidence come from a segment / timing-untrusted machine span? Those
 /// spans were never safe to mute, so the editing surface must say so.
 fn untrusted_evidence(state: &State, a: &Value) -> bool {
@@ -1168,7 +1184,18 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         if next_slug != before {
             run_annotation_command(app, state, "review.updateAnnotation", json!({"id": id, "topic": next_slug, "locale": locale}));
         }
-        ui.label(format!("{} · tier {tier}", lane_label(slug)));
+        ui.horizontal(|ui| {
+            ui.label(format!("{} · tier {tier}", lane_label(slug)));
+            for v in 1..=4_u64 {
+                let visible = format!("t{v}");
+                let r = ui.add_enabled(tier != v, egui::Button::new(&visible));
+                let label = tlf!("t{v} — set tier {v}", v = v);
+                app.auto.add_response(&format!("review.inspector.tier.{v}"), &r, &label);
+                if r.clicked() {
+                    run_annotation_command(app, state, "review.updateAnnotation", json!({"id": id, "tier": v, "locale": locale}));
+                }
+            }
+        });
         let siblings: Vec<(String, String)> = scenes(&state.annotations)
             .into_iter()
             .find(|g| g.ids.iter().any(|s| s == &id))

@@ -473,7 +473,7 @@ mod exact_modifier_tests {
     /// An unbound chord with an extra modifier runs nothing instead of a shorter binding.
     #[test]
     fn an_extra_modifier_does_not_fall_through_to_a_shorter_chord() {
-        assert!(fired(PanelKind::Timeline, Key::N, cmd() | Modifiers::SHIFT).is_empty(), "Cmd+Shift+N is not New Sequence");
+        assert_eq!(fired(PanelKind::Timeline, Key::N, cmd() | Modifiers::SHIFT), ["review.newAnnotation"], "Cmd+Shift+N is New Annotation, not New Sequence");
         assert!(fired(PanelKind::Timeline, Key::Space, Modifiers::ALT).is_empty(), "Alt+Space is not Play/Stop");
     }
 

@@ -346,7 +346,8 @@ pub(crate) fn make_annotation(s: &mut Session, p: &Value) -> Result<Value> {
 ///
 /// The afif-review create rules do the rest, so a hand-made annotation is the same shape as one made
 /// from a hit: state `draft`, no evidence links, the topic's label as the description in the cut's
-/// locale, the store's default tier, one `create` line in the history. The topic must be a full
+/// locale, one `create` line in the history. The tier defaults to 2, Warnwatch Studio's
+/// new-annotation severity; a caller may pass `tier` 1–4. The topic must be a full
 /// taxonomy slug (no short hit category). A span that ends after the cut is refused, not clamped:
 /// only the span the panel *proposes* is clamped (see [`default_span_ms`]).
 ///
@@ -376,11 +377,19 @@ pub(crate) fn create_annotation(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, format!("span [{start_ms}, {end_ms}] ends after the cut ({duration_ms} ms)")));
     }
     let span = snapped_span_for(CMD, s, start_ms, end_ms)?;
+    // Warnwatch Studio's new-annotation draft starts at tier 2; a caller may choose 1-4 instead.
+    let tier = match p.get("tier") {
+        None => 2,
+        Some(v) => u8::try_from(v.as_u64().ok_or_else(|| bad(CMD, "tier must be 1-4"))?)
+            .ok()
+            .filter(|t| (1..=4).contains(t))
+            .ok_or_else(|| bad(CMD, "tier must be 1-4"))?,
+    };
     // Never English by default: the description template is filled in the cut's own language only (F5).
     let Some(locale) = cut_locale(&cut, p) else {
         return Err(bad(CMD, "the cut's language is unknown: pass locale (en or fr), or rebuild the cut's derived files"));
     };
-    let patch = AnnotationPatch { cut_locale: locale, span_ms: Some(span), slug: Some(topic.to_string()), ..AnnotationPatch::default() };
+    let patch = AnnotationPatch { cut_locale: locale, span_ms: Some(span), slug: Some(topic.to_string()), tier: Some(tier), ..AnnotationPatch::default() };
     let now = now_ms();
     let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
     let id = new_annotation_id(now);
@@ -735,7 +744,7 @@ mod tests {
         let id = ann["id"].as_str().unwrap().to_string();
         assert!(id.starts_with("ann_"), "{id}");
         assert_eq!(ann["topic"]["slug"], "violence.fighting");
-        assert_eq!(ann["topic"]["tier"], 1, "the tier is afif-review's default");
+        assert_eq!(ann["topic"]["tier"], 2, "the default is Warnwatch Studio's new-annotation tier");
         assert_eq!(ann["state"], "draft");
         assert_eq!(ann["evidence"], json!([]), "no suggestion behind it, so no evidence links");
         assert_eq!(ann["description"]["fr"], "Coups de poing, slapstick, combat à mains nues");
@@ -880,6 +889,25 @@ mod tests {
             let [s, e] = default_span_ms(grid, playhead, None, CUT_MS).unwrap();
             assert!(on_grid(s) && on_grid(e) && s >= 0 && s < e && e <= last, "{playhead}: {s}..{e}");
         }
+    }
+
+    #[test]
+    fn create_annotation_takes_an_explicit_tier_and_refuses_out_of_range() {
+        let (root, cut) = fixture_cut("tier");
+        let mut session = Session::default();
+        let mut params = create_params(&cut, 100_000, 102_000);
+        params["tier"] = json!(4);
+        let ann = create_annotation(&mut session, &params).unwrap()["annotation"].clone();
+        assert_eq!(ann["topic"]["tier"], 4);
+        let before = annotations(&mut session, &json!({"cutDir": cut.to_str().unwrap()})).unwrap()["annotations"].as_array().unwrap().len();
+        for tier in [0, 5, 9] {
+            let mut bad = create_params(&cut, 110_000, 112_000);
+            bad["tier"] = json!(tier);
+            assert!(create_annotation(&mut session, &bad).is_err(), "tier {tier} is refused");
+        }
+        let after = annotations(&mut session, &json!({"cutDir": cut.to_str().unwrap()})).unwrap()["annotations"].as_array().unwrap().len();
+        assert_eq!(after, before, "a refused tier writes nothing");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

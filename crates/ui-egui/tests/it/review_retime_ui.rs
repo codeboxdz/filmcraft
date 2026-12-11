@@ -617,6 +617,59 @@ fn apply_toggle_stores_the_plan_and_lists_its_rows() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// The Inspector's tier buttons retier the selected annotation through `review.updateAnnotation`.
+#[test]
+fn inspector_tier_buttons_retier_the_annotation() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let before = listed(&mut d, &cut);
+    let target = before.first().expect("a fixture annotation");
+    let id = target["id"].as_str().unwrap().to_string();
+    d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
+    d.frames(4);
+    // Every fixture span is [1000, 3000], so the click lands on one of them; retier whichever it selected.
+    let id = d.harness.state().ui.review_panel.selected_annotation.clone().expect("a span click selects an annotation");
+    let current = listed(&mut d, &cut).iter().find(|a| a["id"] == id).unwrap()["topic"]["tier"].as_u64().unwrap_or(1);
+    let other = current % 4 + 1;
+    click_in_review_panel(&mut d, &format!("review.inspector.tier.{other}"));
+    let after = listed(&mut d, &cut);
+    let ann = after.iter().find(|a| a["id"] == id).expect("still listed");
+    assert_eq!(ann["topic"]["tier"], other, "tier {current} became {other} through the Inspector");
+    // The other annotations kept their tiers.
+    for (b, a) in before.iter().zip(&after) {
+        if b["id"] != id {
+            assert_eq!(a["topic"]["tier"], b["topic"]["tier"]);
+        }
+    }
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+/// Cmd/Ctrl+Shift+N makes an annotation from the chosen topic, like the New annotation button.
+#[test]
+fn shortcut_new_annotation_makes_a_draft() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    // The cut's own language is what the description is written in (as in the button test).
+    let mut detail = load_cut_detail(&cut);
+    detail.summary.language = Some("fr".to_string());
+    d.harness.state_mut().ui.review_panel.detail = Some(Arc::new(detail));
+    d.harness.state_mut().ui.review_panel.new_topic = "violence.fighting".to_string();
+    d.exec("playhead.set", serde_json::json!({"frame": 48}));
+    d.frames(2);
+    let before = listed(&mut d, &cut);
+    let modifiers = egui::Modifiers { shift: true, command: true, ctrl: !cfg!(target_os = "macos"), mac_cmd: cfg!(target_os = "macos"), ..Default::default() };
+    let key = |pressed: bool| egui::Event::Key { key: egui::Key::N, physical_key: None, pressed, repeat: false, modifiers };
+    d.send(key(true));
+    d.send(key(false));
+    d.frames(4);
+    let made = the_new_one(&mut d, &cut, &before);
+    assert_eq!(made["topic"]["slug"], "violence.fighting");
+    assert_eq!(made["topic"]["tier"], 2, "the shortcut makes the same draft as the button (Studio tier)");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// Drawing the rectangle on the Program picture: arm, drag a quarter-to-three-quarter box, and
 /// the stored rectangle follows the picture fractions.
 #[test]
