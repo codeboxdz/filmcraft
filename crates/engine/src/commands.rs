@@ -4374,6 +4374,18 @@ fn build() -> Vec<CommandSpec> {
         always,
         crate::review::patch::apply_patch
     ));
+    v.push(query!("review.profile", "Player profile", "{}", crate::review::apply::profile_query));
+    v.push(cmd!(
+        "review.profileSet",
+        "Set player profile",
+        [],
+        None,
+        r#"{"profile":{"name":str,"rules":[{"topic":str,"rule":"ignore|warn|always","min_severity":1-4,"action":"skip|mute|blur|none|patch"}]}}"#,
+        always,
+        crate::review::apply::profile_set
+    ));
+    v.push(query!("review.applyPlan", "Apply edits plan", r#"{"cutDir":path}"#, crate::review::apply::apply_plan_query));
+    v.push(cmd!("review.setApply", "Apply edits and cuts", [], None, r#"{"cutDir":path,"on":bool}"#, always, crate::review::apply::set_apply));
     // Edit ▸ Label ▸ <colour>, Paste Attributes, subclips, Video / Audio Options, Replace With Clip…
     // and their menu order
     crate::clip_ops::apply_layout(&mut v);

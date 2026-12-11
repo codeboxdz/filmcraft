@@ -5,6 +5,25 @@ use crate::state;
 #[cfg(test)]
 use filmcraft_engine::Session;
 
+/// Silence the frames of `buf` whose timeline position (in mixer cursor units, from `cursor`)
+/// falls in a merged mute range. Ranges are sorted and disjoint, as the applied plan stores them.
+pub(crate) fn zero_muted_ranges(buf: &mut [f32], channels: usize, cursor: i64, ranges: &[(i64, i64)]) {
+    if channels == 0 {
+        return;
+    }
+    let frames = buf.len() / channels;
+    let mut ri = ranges.partition_point(|&(_, end)| end <= cursor);
+    for i in 0..frames {
+        let pos = cursor + i as i64;
+        while ri < ranges.len() && pos >= ranges[ri].1 {
+            ri += 1;
+        }
+        if ri < ranges.len() && pos >= ranges[ri].0 && pos < ranges[ri].1 {
+            buf[i * channels..(i + 1) * channels].fill(0.0);
+        }
+    }
+}
+
 impl FilmcraftApp {
     // ---------------------------------------------------------------- playback
 
@@ -181,11 +200,24 @@ impl FilmcraftApp {
         let sr = a.sample_rate();
         // Output frames still follow the accelerated timeline. The pitch preference selects
         // either the original rate conversion or pitch-corrected program audio.
-        let Some((mix_rate, mix)) = shuttle::mix(&self.session, seq_id, sr, self.playback.speed) else {
+        let Some((mix_rate, mut mix)) = shuttle::mix(&self.session, seq_id, sr, self.playback.speed) else {
             a.stop();
             self.playback.audio_retry_at = 0.0;
             return;
         };
+        // Step 6: the applied plan's mutes silence the mix sample-accurately, by timeline
+        // position, without touching the project or its undo history.
+        if let Some(plan) = &self.session.review_apply
+            && !plan.mutes.is_empty()
+        {
+            let ranges: Vec<(i64, i64)> =
+                plan.mutes.iter().map(|(s, e)| (s.to_units_floor(i64::from(mix_rate)), e.to_units_floor(i64::from(mix_rate)))).collect();
+            let mut inner = mix;
+            mix = Box::new(move |cursor, buf, ch| {
+                inner(cursor, buf, ch);
+                zero_muted_ranges(buf, ch, cursor, &ranges);
+            });
+        }
         let cursor = start_tick.to_units_floor(i64::from(mix_rate));
         // the old stream stops before the new mixer resets the underrun counters
         a.stop();
@@ -342,6 +374,21 @@ impl FilmcraftApp {
         } else {
             (Tick::ZERO, dur)
         };
+        let rate = self.session.sequence_rate();
+        // Step 6: forward playback jumps over the applied plan's cuts instead of playing them.
+        // The jump re-anchors the clock and restarts the audio at the cut's end, like a seek.
+        let skip_to = (self.playback.speed > 0.0 && !exporting).then(|| self.session.review_apply.as_ref().and_then(|plan| plan.skip_to(t))).flatten();
+        if let Some(end) = skip_to {
+            self.session.set_playhead(end);
+            self.playback.anchor_tick = end;
+            self.playback.anchor_time = now;
+            self.playback.audio_seen = (0, now);
+            self.playback.smooth_playhead = None;
+            self.start_audio(now);
+            self.ui.status = tl!("Skipped a cut range (Apply edits and cuts).").into();
+            ctx.request_repaint();
+            return;
+        }
         let reverse_end = if exporting { lo } else { Tick::ZERO };
         if let Some(end) = self.playback.stop_at.filter(|e| !exporting && t >= *e && self.playback.speed > 0.0 && !looping) {
             self.session.set_playhead(self.playback.rest_at.unwrap_or(end));
@@ -394,6 +441,33 @@ mod export_recording_tests {
         assert_eq!(serde_json::to_value(&app.session.project).unwrap(), before);
         assert_eq!(app.session.undo_mark(), undo);
         assert_eq!(app.session.revision, revision);
+    }
+
+    #[test]
+    fn applied_plan_skips_forward_playback_over_cuts_and_zeroes_mutes() {
+        // The mute zeroing is sample-accurate by cursor position.
+        let mut buf = vec![1.0f32; 8 * 2];
+        zero_muted_ranges(&mut buf, 2, 0, &[(2, 4), (6, 10)]);
+        let frame = |i: usize| buf[i * 2];
+        assert_eq!([frame(0), frame(1), frame(4), frame(5)], [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!([frame(2), frame(3), frame(6), frame(7)], [0.0, 0.0, 0.0, 0.0]);
+
+        let mut session = Session::default();
+        session.execute("file.openDemoProject", json!({})).unwrap();
+        let mut app = FilmcraftApp::new(session);
+        app.audio = None;
+        let rate = app.session.sequence_rate();
+        app.session.review_apply = Some(filmcraft_engine::review::apply::AppliedPlan { skips: vec![(rate.tick_of(10), rate.tick_of(20))], mutes: vec![] });
+        app.session.set_playhead(rate.tick_of(9));
+        app.play(1.0);
+        app.end_preroll(0.0);
+        // Five frames into the clock the playhead is inside the cut [10, 20).
+        app.set_now_for_test(5.0 * rate.frame_duration().seconds());
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.advance_playback(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(app.playback.playing, "playback continues after the jump");
+        assert_eq!(app.session.playhead(), rate.tick_of(20), "the playhead jumped to the cut's end");
     }
 
     #[test]

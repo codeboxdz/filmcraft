@@ -546,6 +546,13 @@ pub struct Session {
     /// User preferences (`prefs.*` commands) and where they persist (None = not persisted).
     pub prefs: autosave::Preferences,
     pub prefs_path: Option<std::path::PathBuf>,
+    /// Step 6: the player profile (topic → skip/mute/patch actions) and where it persists
+    /// (`review-profile.json` in the data dir; None = session only).
+    pub review_profile: review::apply::Profile,
+    pub profile_path: Option<std::path::PathBuf>,
+    /// Step 6: the applied plan's cut/mute ranges in sequence ticks, while "Apply edits and
+    /// cuts" is on. Playback jumps skips and the audio mix silences mutes.
+    pub review_apply: Option<review::apply::AppliedPlan>,
     /// Auto-save ring + crash-recovery journal (native frontends start it; None = off).
     pub persistence: Option<autosave::Persistence>,
     /// Schema version of the file at `path` as found on disk (older = upgraded on load; the first
@@ -679,6 +686,9 @@ impl Session {
             export_offline: Default::default(),
             prefs: Default::default(),
             prefs_path: None,
+            review_profile: Default::default(),
+            profile_path: None,
+            review_apply: None,
             persistence: None,
             loaded_schema: filmcraft_format::SCHEMA_VERSION,
             previews: Arc::new(previews::PreviewStore::temp()),
@@ -753,6 +763,9 @@ impl Session {
         self.presets.set_dir(&cfg.data_dir);
         self.export_presets.set_dir(&cfg.data_dir);
         self.prefs_path = Some(prefs_path);
+        let profile_path = cfg.data_dir.join("review-profile.json");
+        self.review_profile = review::apply::load_profile_file(&profile_path);
+        self.profile_path = Some(profile_path);
         self.apply_media_cache();
         self.persistence = Some(autosave::Persistence::start(&cfg, self.prefs.auto_save.clone())?);
         self.sync_persistence();

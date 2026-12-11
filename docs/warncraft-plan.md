@@ -822,3 +822,42 @@ Decisions (the step's one-line spec left these open):
   `ui.focus {}` first or synthetic clicks land nowhere, and a panel scroll must target the panel's
   middle, not its edge (the edge sits over a field row that does not scroll).
 
+## 34. Step 6 / WC20: apply edits and cuts during playback (2026-12-11)
+
+Decisions (Warnwatch's model, ported from `render.rs`/`profile.rs`):
+
+- **W21 (profile):** `warnwatch.profile/1` lives in the data dir as `review-profile.json` (loaded
+  in `Session::start_autosave`, written by `review.profileSet`), starting from Warnwatch's built-in
+  default rules. A rule is a topic slug or category prefix, a kind (`ignore`/`warn`+min tier/
+  `always`) and an action (`skip`/`mute`/`patch`/`blur`→skip/`none`); exact beats prefix, later
+  beats earlier. `review.profile` reads it; the panel edits rules (severity, kind cycle, action
+  menu, add/delete) and sends the whole profile back through the command.
+- **W22 (plan):** `review.applyPlan` acts on annotations in `draft`/`validated`/`disputed`
+  (Warnwatch's approved set for rendering), never on globals. `patch` uses the annotation's
+  accepted AI edit over the edit's span (one edit serving several annotations patches once) and
+  falls back to a cut with the reason noted — v1 without Warnwatch's run verification/staleness
+  checks. The effective plan merges cuts, keeps mutes and patches only outside them, and totals
+  union lengths, with a per-edit absorbed note. `review.setApply` stores the ranges in sequence
+  ticks on the session (clamped to the sequence); editing the profile clears them.
+- **W23 (playback):** forward playback only. `advance_playback` jumps the playhead to a cut's end
+  (re-anchoring the clock and restarting audio there, status line says so); the audio mix is
+  wrapped to zero samples whose timeline position falls in a mute range. Neither touches the
+  project or its undo history, and loop/export-preview bounds still apply around the jump. Patch
+  ranges are listed, not played specially: a Step 5 patch is a timeline clip and plays as one.
+- **Verified:** 3 engine tests (profile precedence/severity/blur, plan resolution over a crafted
+  cut incl. fallback and absorbed notes, setApply tick ranges + profile persistence/validation),
+  1 playback lib test (skip jump lands on the cut end and keeps playing; mute zeroing by cursor
+  position), 1 panel test (toggle stores the plan, rows listed, toggle off clears). Engine lib
+  1001 passed, ui-egui integration 880 passed / 8 ignored, ui lib 415 passed, clippy `-D warnings`
+  and fmt clean. No dependency or asset changes; wasm not run (target not installed).
+- **Live check (2026-12-11)** on a throwaway reflink copy (deleted after; `work/` identical to
+  its snapshot): under the default profile the real cut's plan is empty (its draft annotations sit
+  below the warn severities); after adding warn-from-tier-1 profanity→skip and smoking→mute
+  rules through `review.profileSet`, the plan resolved 4 cuts and 1 mute, the panel toggle stored
+  it, and playback from frame 19766 jumped the first profanity cut (status: "Skipped a cut
+  range"). Relaunch confirmed the profile persisted in the data dir (same plan with no re-set).
+  The first launch also caught duplicate ScrollArea/widget IDs in the new lists (egui debug
+  overlays); both lists now carry explicit `id_salt`s. Mute audibility cannot be checked
+  headlessly — the zeroing is unit-tested at the mix wrapper.
+
+

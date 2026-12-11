@@ -110,6 +110,19 @@ pub struct State {
     /// and apply. Never persisted.
     #[serde(skip)]
     pub patch_jobs: Vec<Value>,
+    /// The last `review.applyPlan` result for the open cut (Step 6). Never persisted.
+    #[serde(skip)]
+    pub apply_plan: Option<Value>,
+    /// Whether "Apply edits and cuts" is on: playback jumps cuts and silences mutes.
+    #[serde(skip)]
+    pub apply_on: bool,
+    /// The player profile as `review.profile` last returned it (`{"name":…,"rules":[…]}`).
+    #[serde(skip)]
+    pub apply_profile: Option<Value>,
+    /// Fingerprint of the annotations + profile the stored plan was built from; the plan is
+    /// rebuilt only when it changes.
+    #[serde(skip)]
+    pub apply_fingerprint: String,
     #[serde(skip)]
     pub lane_scroll: f32,
     #[serde(skip)]
@@ -233,6 +246,43 @@ pub(crate) fn refresh_annotations(app: &mut FilmcraftApp, state: &mut State) {
             state.issues = v.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
         }
         Err(e) => state.message = e.to_string(),
+    }
+    refresh_apply(app, state);
+}
+
+/// Re-read the profile and, when the annotations or profile changed since the stored plan was
+/// built, rebuild the plan through `review.applyPlan`. Cheap when nothing changed: the profile
+/// query is a session read and the fingerprint is built from the in-memory annotations.
+pub(crate) fn refresh_apply(app: &mut FilmcraftApp, state: &mut State) {
+    if state.cut_path.trim().is_empty() {
+        return;
+    }
+    if let Ok(v) = app.session.execute("review.profile", json!({})) {
+        state.apply_profile = v.get("profile").cloned();
+    }
+    let mut fingerprint = String::new();
+    for a in &state.annotations {
+        fingerprint.push_str(&format!(
+            "{}|{}|{}|{}|{:?}|{};",
+            a.get("id").and_then(Value::as_str).unwrap_or(""),
+            a.get("state").and_then(Value::as_str).unwrap_or(""),
+            a.get("topic").and_then(|t| t.get("slug")).and_then(Value::as_str).unwrap_or(""),
+            a.get("topic").and_then(|t| t.get("tier")).and_then(Value::as_u64).unwrap_or(0),
+            a.get("span_ms"),
+            a.get("global").and_then(Value::as_bool).unwrap_or(false),
+        ));
+    }
+    fingerprint.push_str(&state.apply_profile.as_ref().map_or_else(String::new, Value::to_string));
+    if fingerprint == state.apply_fingerprint {
+        return;
+    }
+    state.apply_fingerprint = fingerprint;
+    match app.session.execute("review.applyPlan", json!({"cutDir": state.cut_path.trim()})) {
+        Ok(v) => state.apply_plan = Some(v),
+        Err(e) => {
+            state.apply_plan = None;
+            state.message = e.to_string();
+        }
     }
 }
 
@@ -548,6 +598,7 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         annotation_list(app, ui, state);
         inspector(app, ui, state);
         patches_section(app, ui, state);
+        apply_section(app, ui, state);
         export_section(app, ui, state);
         if detail.peaks.is_none() {
             ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
@@ -1239,6 +1290,178 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         header.header_response.scroll_to_me(Some(egui::Align::Center));
         state.inspector_focus = false;
     }
+}
+
+/// Send edited profile rules to the engine (`review.profileSet` clears any stored plan), then
+/// re-apply when the toggle is on and rebuild what the panel shows.
+fn apply_profile_changed(app: &mut FilmcraftApp, state: &mut State) {
+    let Some(profile) = state.apply_profile.clone() else { return };
+    match app.session.execute("review.profileSet", json!({"profile": profile})) {
+        Ok(_) => {
+            state.apply_fingerprint.clear();
+            if state.apply_on {
+                let _ = app.session.execute("review.setApply", json!({"cutDir": state.cut_path.trim(), "on": true}));
+            }
+            refresh_apply(app, state);
+        }
+        Err(e) => state.message = e.to_string(),
+    }
+}
+
+/// The Apply edits and cuts section: the profile, the plan it resolves to, and the playback
+/// toggle. Playback jumps cuts and silences mutes (`advance_playback`); patch ranges are listed
+/// but play through their timeline clips.
+fn apply_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    refresh_apply(app, state);
+    let t = app.tokens;
+    egui::CollapsingHeader::new(tl!("Apply edits and cuts")).default_open(true).show(ui, |ui| {
+        let toggle = ui.selectable_label(state.apply_on, tl!("Apply during playback"));
+        app.auto.add_response("review.apply.toggle", &toggle, tl!("Apply edits and cuts during playback"));
+        if toggle.clicked() {
+            let on = !state.apply_on;
+            match app.session.execute("review.setApply", json!({"cutDir": state.cut_path.trim(), "on": on})) {
+                Ok(_) => state.apply_on = on,
+                Err(e) => state.message = e.to_string(),
+            }
+        }
+        if let Some(plan) = state.apply_plan.clone() {
+            let secs = |ms: i64| ms as f64 / 1000.0;
+            let summary = tlf!(
+                "{cuts} cuts ({removed}s removed) · {mutes} mutes ({muted}s) · {patches} patches",
+                cuts = plan["skips"].as_array().map_or(0, Vec::len),
+                removed = format!("{:.1}", secs(plan["removedMs"].as_i64().unwrap_or(0))),
+                mutes = plan["mutes"].as_array().map_or(0, Vec::len),
+                muted = format!("{:.1}", secs(plan["mutedMs"].as_i64().unwrap_or(0))),
+                patches = plan["patches"].as_array().map_or(0, Vec::len),
+            )
+            .to_string();
+            let r = ui.label(&summary);
+            app.auto.add_response("review.apply.summary", &r, tl!("Apply plan summary"));
+            let edits = plan["edits"].as_array().cloned().unwrap_or_default();
+            if edits.is_empty() {
+                let r = ui.label(egui::RichText::new(tl!("Nothing to skip or mute under this profile.")).color(t.text_dim));
+                app.auto.add_response("review.apply.empty", &r, tl!("Apply plan"));
+            } else {
+                let height = (edits.len().min(8) as f32 * ROW_HEIGHT).max(ROW_HEIGHT) + 4.0;
+                egui::ScrollArea::vertical().id_salt("review.apply.edits").auto_shrink([false, false]).max_height(height).show(ui, |ui| {
+                    for (index, e) in edits.iter().enumerate() {
+                        let action = e["action"].as_str().unwrap_or("");
+                        let color = match action {
+                            "skip" => t.danger,
+                            "mute" => t.render_yellow,
+                            _ => t.accent,
+                        };
+                        let mut text =
+                            format!("{action} · {} · {}", nice(e["topic"].as_str().unwrap_or("")), span_text(e["startMs"].as_i64(), e["endMs"].as_i64()),);
+                        if let Some(fallback) = e["fallback"].as_str() {
+                            text.push_str(&format!(" · {fallback}"));
+                        }
+                        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+                        if response.hovered() {
+                            ui.painter().rect_filled(rect, 3.0, t.hover);
+                        }
+                        ui.painter().rect_filled(Rect::from_min_size(rect.min + vec2(4.0, 6.0), vec2(4.0, 30.0)), 2.0, color);
+                        ui.painter().text(rect.min + vec2(16.0, 12.0), Align2::LEFT_CENTER, &text, crate::theme::Tokens::ui(12.0), t.text);
+                        app.auto.add_response(&format!("review.apply.row.{index}"), &response, &text);
+                        if response.clicked()
+                            && let Some(id) = e["annotationId"].as_str()
+                        {
+                            select_annotation(state, id);
+                            if let Some(ms) = e["startMs"].as_i64() {
+                                seek_ms(app, ms);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        // The profile rules. Editing one sends the whole profile back through the command.
+        let profile = state.apply_profile.clone();
+        if let Some(profile) = profile {
+            let name = profile["name"].as_str().unwrap_or("custom");
+            let r = ui.label(tlf!("Profile: {name}", name = name));
+            app.auto.add_response("review.apply.profile", &r, tl!("Player profile"));
+            let mut rules: Vec<Value> = profile["rules"].as_array().cloned().unwrap_or_default();
+            let mut dirty = false;
+            let mut remove: Option<usize> = None;
+            let mut add_topic: Option<String> = None;
+            if !rules.is_empty() {
+                let height = (rules.len().min(6) as f32 * 26.0) + 4.0;
+                egui::ScrollArea::vertical().id_salt("review.apply.rules").auto_shrink([false, false]).max_height(height).show(ui, |ui| {
+                    for (i, rule) in rules.iter_mut().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            let topic = rule["topic"].as_str().unwrap_or("").to_string();
+                            let r = ui.label(&topic);
+                            app.auto.add_response(&format!("review.apply.rule.{i}.topic"), &r, &topic);
+                            let mut sev = rule["min_severity"].as_u64().unwrap_or(1) as i64;
+                            let v = ui.add(egui::DragValue::new(&mut sev).range(1..=4).prefix("≥"));
+                            app.auto.add_response(&format!("review.apply.rule.{i}.severity"), &v, tl!("Minimum severity"));
+                            if v.changed() {
+                                rule["min_severity"] = json!(sev);
+                                dirty = true;
+                            }
+                            let kind = rule["rule"].as_str().unwrap_or("warn").to_string();
+                            let cycle = ui.button(&kind);
+                            app.auto.add_response(&format!("review.apply.rule.{i}.kind"), &cycle, tl!("When the rule applies"));
+                            if cycle.clicked() {
+                                rule["rule"] = json!(match kind.as_str() {
+                                    "warn" => "always",
+                                    "always" => "ignore",
+                                    _ => "warn",
+                                });
+                                dirty = true;
+                            }
+                            let action = rule["action"].as_str().unwrap_or("mute").to_string();
+                            let mut chosen: Option<String> = None;
+                            let menu = ui.menu_button(&action, |ui| {
+                                for a in ["skip", "mute", "patch", "blur", "none"] {
+                                    if ui.button(a).clicked() {
+                                        chosen = Some(a.to_string());
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            app.auto.add_response(&format!("review.apply.rule.{i}.action"), &menu.response, tl!("Action"));
+                            if let Some(a) = chosen {
+                                rule["action"] = json!(a);
+                                dirty = true;
+                            }
+                            let del = ui.button("×");
+                            app.auto.add_response(&format!("review.apply.rule.{i}.delete"), &del, tl!("Delete rule"));
+                            if del.clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                rules.remove(i);
+                dirty = true;
+            }
+            let mut chosen_topic: Option<String> = None;
+            let add = ui.menu_button(tl!("Add rule"), |ui| {
+                for topic in afif_taxonomy::topics() {
+                    if ui.button(topic.label_en).clicked() {
+                        chosen_topic = Some(topic.slug.to_string());
+                        ui.close();
+                    }
+                }
+            });
+            app.auto.add_response("review.apply.rule.add", &add.response, tl!("Add profile rule"));
+            if let Some(slug) = chosen_topic {
+                add_topic = Some(slug);
+            }
+            if let Some(slug) = add_topic {
+                rules.push(json!({"topic": slug, "rule": "warn", "min_severity": 1, "action": "mute"}));
+                dirty = true;
+            }
+            if dirty {
+                state.apply_profile = Some(json!({"name": name, "rules": rules}));
+                apply_profile_changed(app, state);
+            }
+        }
+    });
 }
 
 fn lane_label(slug: &str) -> String {

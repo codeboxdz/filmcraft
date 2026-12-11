@@ -580,6 +580,43 @@ fn patch_preset_export_and_apply_round_trip() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// Step 6: toggling Apply stores the engine plan on the session and lists its rows; toggling
+/// again clears it. The cut's file is crafted so the default profile mutes one annotation,
+/// skips another, and leaves a third (below its rule's severity) alone.
+#[test]
+fn apply_toggle_stores_the_plan_and_lists_its_rows() {
+    let cut = scratch_cut();
+    let ann = |id: &str, slug: &str, tier: u64, span: [i64; 2]| {
+        serde_json::json!({"id": id, "cut": "cut", "span_ms": span, "topic": {"slug": slug, "tier": tier},
+                           "state": "validated", "created_ms": 1, "updated_ms": 1})
+    };
+    let ann_path = cut.join("review/annotations.json");
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&ann_path).unwrap()).unwrap();
+    file["annotations"] = serde_json::json!([
+        ann("a1", "language.profanity", 2, [1_000, 9_000]),
+        ann("a2", "sex.nudity", 4, [2_000, 4_000]),
+        ann("a3", "violence.fighting", 1, [5_000, 6_000]),
+    ]);
+    std::fs::write(&ann_path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let plan = d.harness.state().ui.review_panel.apply_plan.clone().expect("the plan was built on load");
+    assert_eq!(plan["mutes"], serde_json::json!([[1000, 2000], [4000, 9000]]), "the profanity mute loses its middle to the nudity cut");
+    assert_eq!(plan["skips"], serde_json::json!([[2000, 4000]]));
+    assert!(d.has("review.apply.toggle"));
+    assert!(d.has("review.apply.summary"));
+
+    click_in_review_panel(&mut d, "review.apply.toggle");
+    assert!(d.harness.state().session.review_apply.is_some(), "the plan is stored for playback");
+    assert!(d.harness.state().ui.review_panel.apply_on);
+    assert_eq!(d.ids("review.apply.row.").len(), 2, "one row per acted edit: {}", d.ids("review.apply.row.").join(","));
+
+    click_in_review_panel(&mut d, "review.apply.toggle");
+    assert!(d.harness.state().session.review_apply.is_none(), "toggling off clears the stored plan");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// Drawing the rectangle on the Program picture: arm, drag a quarter-to-three-quarter box, and
 /// the stored rectangle follows the picture fractions.
 #[test]
