@@ -754,6 +754,17 @@ record is at the end of this section.
   tier 1, and the status line confirmed the creation; the cut went from 5 to 7 annotations.
   `annotations.json`, `edits.json` and `history/` were restored from a pre-run snapshot, so the work
   copy is back at 5.
+- **Follow-up (2026-12-11):** the Make annotation and New annotation controls are pinned to the foot
+  of the Review panel, outside the scroll area. Selecting an annotation scrolls the Inspector into
+  view, and that used to push the controls out of the panel, so the next New annotation click landed
+  nowhere (the live check above hit it). `review_retime_ui`'s `click_new_annotation` now asserts the
+  button is inside `panel.Review` without scrolling before clicking; on the old layout it fails with
+  the button at y 450 and the panel starting at y 603. Live recheck on a throwaway reflink copy
+  (deleted afterwards; `work/` untouched and identical to its snapshot): the button's rect was
+  unchanged before and after each creation while the Inspector scrolled, and the second creation
+  from marks `[1001, 2002]` succeeded with no manual scroll — the click that silently failed in the
+  first live check. Note the control channel needs `ui.focus {}` first if the window never had OS
+  focus, or synthetic clicks land nowhere.
 - Scratch only: the real cut was not touched; the work copy is `~/workspace/warncraft/work` with
   `FILMCRAFT_AUTOMATION_WRITE_ROOT` set.
 

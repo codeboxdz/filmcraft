@@ -431,19 +431,15 @@ fn listed(d: &mut Driver, cut: &Path) -> Vec<Value> {
     all["annotations"].as_array().cloned().unwrap_or_default()
 }
 
-/// Click New annotation, scrolling the Review panel until the button is inside it: selecting an
-/// annotation scrolls its inspector header into view, which can leave the button clipped above.
+/// The creation controls are pinned to the panel's foot, so selecting an annotation and scrolling
+/// its inspector into view cannot hide New annotation. Assert that, then click.
 fn click_new_annotation(d: &mut Driver) {
-    for _ in 0..12 {
-        let panel = d.rect("panel.Review");
-        let button = d.rect("review.newAnnotation");
-        if button[1] >= panel[1] && button[1] + button[3] <= panel[1] + panel[3] {
-            break;
-        }
-        let dy = if button[1] < panel[1] { 300.0 } else { -300.0 };
-        d.ok("ui.scroll", serde_json::json!({"x": panel[0] + 20.0, "y": panel[1] + panel[3] / 2.0, "dy": dy}));
-        d.frames(2);
-    }
+    let panel = d.rect("panel.Review");
+    let button = d.rect("review.newAnnotation");
+    assert!(
+        button[1] >= panel[1] && button[1] + button[3] <= panel[1] + panel[3],
+        "New annotation stays inside the panel after the inspector scrolls: button {button:?}, panel {panel:?}"
+    );
     d.ok("ui.click", serde_json::json!({"id": "review.newAnnotation"}));
     d.frames(4);
 }

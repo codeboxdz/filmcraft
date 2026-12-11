@@ -519,13 +519,18 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
             }
         });
     }
-    // Everything below the header lives in one scroll area: at a small dock size the suggestion
-    // list, the annotation list and the inspector are all reachable without resizing the panel.
-    egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
-        tab_bar(app, ui, state, &detail);
-        let rows = rows(&detail, state.tab);
+    let rows = rows(&detail, state.tab);
+    // The creation controls sit at the foot of the panel, outside the scroll area: selecting an
+    // annotation scrolls the inspector into view, and that must not push New annotation out of
+    // reach (the live check made exactly that click silently fail at the viewport edge).
+    egui::Panel::bottom("review.annotationTools").frame(egui::Frame::NONE).show(ui, |ui| {
         make_button(app, ui, state, &rows);
         new_annotation(app, ui, state);
+    });
+    // Everything else lives in one scroll area: at a small dock size the suggestion list, the
+    // annotation list and the inspector are all reachable without resizing the panel.
+    egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
+        tab_bar(app, ui, state, &detail);
         list(app, ui, state, &rows);
         annotation_list(app, ui, state);
         inspector(app, ui, state);
@@ -541,7 +546,8 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     });
 }
 
-/// The smallest way to create and step back through annotations: buttons above the list.
+/// The smallest way to create and step back through annotations: buttons pinned below the list, so
+/// selecting an annotation and scrolling its inspector into view never hides them.
 fn make_button(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, rows: &[Row]) {
     ui.horizontal(|ui| {
         let can = state
