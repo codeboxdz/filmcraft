@@ -165,10 +165,12 @@ impl PlaybackRes {
     }
 }
 
-/// Header mode (Import / Edit / Export).
+/// Header mode (Library / Edit / Export).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
-    Import,
+    /// WC17's Library page. Serialized as `Import` before the tab was renamed.
+    #[serde(alias = "Import")]
+    Library,
     #[default]
     Edit,
     Export,

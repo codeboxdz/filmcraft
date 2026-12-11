@@ -146,18 +146,18 @@ fn open_recent_with_unsaved_changes_asks_first() {
     let i = d.recent(&other);
     d.menu(&format!("file.openRecent.{i}"));
     assert_eq!(d.path(), Some(current.clone()), "nothing opens before an answer");
-    assert_eq!(d.app().ui.mode, Mode::Import, "the Library stays while it asks");
+    assert_eq!(d.app().ui.mode, Mode::Library, "the Library stays while it asks");
     // Cancel: the Library stays, with this project and its changes
     d.click("openProject.cancel");
     assert!(d.app().ui.clip_dialog.is_none());
-    assert_eq!((d.path(), d.app().ui.mode), (Some(current.clone()), Mode::Import));
+    assert_eq!((d.path(), d.app().ui.mode), (Some(current.clone()), Mode::Library));
     assert!(d.app().session.is_dirty());
     d.menu(&format!("file.openRecent.{i}"));
     assert!(d.has("openProject.dontSave"));
     d.click("openProject.dontSave");
     assert!(d.app().ui.clip_dialog.is_none());
     assert_eq!(d.path(), Some(other));
-    assert_eq!(d.app().ui.mode, Mode::Import, "opening a project does not need a loaded cut");
+    assert_eq!(d.app().ui.mode, Mode::Library, "opening a project does not need a loaded cut");
     assert!(!d.app().session.is_dirty());
     // the project the change was made in is as it was saved
     d.exec("file.open", json!({"path": current}));
@@ -176,11 +176,11 @@ fn open_recent_save_on_a_never_saved_project_opens_it() {
     d.click("header.home");
     let i = d.recent(&other);
     d.menu(&format!("file.openRecent.{i}"));
-    assert_eq!(d.app().ui.mode, Mode::Import);
+    assert_eq!(d.app().ui.mode, Mode::Library);
     d.click("openProject.save");
     assert!(d.app().ui.clip_dialog.is_none());
     assert_eq!(d.path(), Some(other));
-    assert_eq!(d.app().ui.mode, Mode::Import);
+    assert_eq!(d.app().ui.mode, Mode::Library);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

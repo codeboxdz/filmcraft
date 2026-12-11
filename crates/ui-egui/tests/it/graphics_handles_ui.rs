@@ -1178,7 +1178,7 @@ fn ime_reset_hidden_logic_or_missing_geometry_rearms_the_same_model_caret_once()
                 assert!(output.platform_output.ime.is_none());
             }
         } else {
-            d.harness.state_mut().ui.mode = filmcraft_ui_egui::state::Mode::Import;
+            d.harness.state_mut().ui.mode = filmcraft_ui_egui::state::Mode::Library;
             d.frames(3);
             assert!(d.ime().is_none());
             d.harness.state_mut().ui.mode = filmcraft_ui_egui::state::Mode::Edit;

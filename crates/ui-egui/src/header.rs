@@ -1,4 +1,4 @@
-//! The header bar (Premiere 26 layout, 38 pt): Home and Import / Edit / Export on the left, the
+//! The header bar (Premiere 26 layout, 38 pt): Home and Library / Edit / Export on the left, the
 //! document title centred, the workspace name and quick actions on the right. On macOS the menus
 //! live in the native menu bar (set up by the app); elsewhere a compact in-window menu bar follows
 //! the mode tabs.
@@ -39,7 +39,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     }
     icons::paint(&p, home.shrink(5.0), Icon::Home, if hresp.hovered() { t.text } else { t.text_dim });
     if hresp.clicked() {
-        app.ui.mode = Mode::Import;
+        app.ui.mode = Mode::Library;
     }
     x = home.max.x + 16.0;
     // Mode tabs (14 pt; active = primary text with a 2 pt underline under the label).
@@ -191,16 +191,20 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 /// The mode tabs. WC17: Edit and Export are greyed until a cut is loaded; Library is the first
 /// tab and always open. Returns the x past the last tab.
 fn mode_tabs(app: &mut FilmcraftApp, ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, t: Tokens, mut x: f32) -> f32 {
-    for (m, label, shown) in [(Mode::Import, "Import", tl!("Import")), (Mode::Edit, "Edit", tl!("Edit")), (Mode::Export, "Export", tl!("Export"))] {
+    for (m, label, shown) in [(Mode::Library, "Library", tl!("Library")), (Mode::Edit, "Edit", tl!("Edit")), (Mode::Export, "Export", tl!("Export"))] {
         let active = app.ui.mode == m;
         let galley = p.layout_no_wrap(shown.to_string(), Tokens::ui(14.0), if active { t.tab_text_active } else { t.tab_text });
         let r = Rect::from_min_size(pos2(x - 6.0, rect.min.y + 6.0), vec2(galley.size().x + 12.0, rect.height() - 12.0));
-        let can = m == Mode::Import || crate::panels::library::cut_loaded(app);
+        let can = m == Mode::Library || crate::panels::library::cut_loaded(app);
         let mut resp = ui.interact(r, egui::Id::unique(("mode", label)), Sense::click());
         if !can {
             resp = resp.on_hover_text(tl!("Select a cut in Library first."));
         }
         app.auto.add(&format!("header.mode.{}", label.to_ascii_lowercase()), r, label);
+        if m == Mode::Library {
+            // WC17 called this tab Import; control scripts that still click the old id find it here.
+            app.auto.add("header.mode.import", r, label);
+        }
         let col = if !can {
             t.text_dim
         } else if active || resp.hovered() {

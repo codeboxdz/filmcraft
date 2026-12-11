@@ -159,7 +159,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("tool.zoom", "Zoom Tool", [], Some("Z")),
     uic!("tool.type", "Type Tool", [], Some("T")),
     uic!("tool.verticalType", "Vertical Type Tool", [], None),
-    uic!("mode.import", "Import", [], None),
+    uic!("mode.library", "Library", [], None),
     uic!("mode.edit", "Edit", [], None),
     uic!("mode.export", "Export", ["File", "Export"], Some("Cmd+M")),
     uic!("help.discord", "Join the ArtCraft Discord…", ["Help"], None),
@@ -640,8 +640,9 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
             let zoom = app.reset_ui_zoom(ctx);
             return Ok(json!({"zoom": zoom}));
         }
-        "mode.import" => {
-            app.ui.mode = Mode::Import;
+        // `mode.import` is WC17's id for the same tab; control scripts may still send it.
+        "mode.library" | "mode.import" => {
+            app.ui.mode = Mode::Library;
             return Ok(Value::Null);
         }
         "mode.edit" => {

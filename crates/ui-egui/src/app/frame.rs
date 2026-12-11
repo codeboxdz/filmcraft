@@ -68,7 +68,7 @@ impl FilmcraftApp {
         let body = egui::Rect::from_min_max(egui::pos2(full.min.x + 1.0, header.max.y + 1.0), egui::pos2(full.max.x - 1.0, full.max.y - status_h - 2.0));
         match self.ui.mode {
             state::Mode::Edit => self.dock_area(ui, body),
-            state::Mode::Import => panels::library::show(self, ui, body),
+            state::Mode::Library => panels::library::show(self, ui, body),
             state::Mode::Export => panels::export_mode::show(self, ui, body),
         }
         // the Timeline has had its chance to place a file drop this frame; anything left stays a bin import

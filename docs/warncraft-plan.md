@@ -746,3 +746,20 @@ record is at the end of this section.
   inspector header into view, which can leave the button clipped. No live check on the scratch cut.
 - Scratch only: the real cut was not touched; the work copy is `~/workspace/warncraft/work` with
   `FILMCRAFT_AUTOMATION_WRITE_ROOT` set.
+
+## 32. WC17 follow-up: the first tab is Library (2026-12-11)
+
+- The header's first tab is labelled **Library**; its automation id is `header.mode.library`.
+  WC17's `header.mode.import` stays registered on the same tab, so control scripts that click the old
+  id keep working. The command is `mode.library`; `mode.import` still dispatches to the same page,
+  and `ui.set` takes `mode: "library"` as well as `"import"` (an unknown value still means Edit).
+- `Mode::Import` is now `Mode::Library` (old `UiState` JSON loads through a serde alias), and the
+  Home (logo) button opens the Library.
+- `crates/ui-egui/src/panels/import_mode.rs`, the old Home screen that WC17 stopped rendering but
+  still declared, is deleted. Its `import.recent.*` and `import.link.*` elements are gone with it;
+  the Media Browser's own Import button is a different thing and stays.
+- The tab label uses the new English key `tl!("Library")`; other locales show it in English until the
+  translation lands in storytold/craft-i18n.
+- Verified: the full `filmcraft-ui-egui` integration suite (877 passed, 8 ignored), its lib suite
+  (414 passed, 1 ignored) and clippy `-D warnings`; `links_ui` asserts that both header ids and both
+  command ids reach the Library page.

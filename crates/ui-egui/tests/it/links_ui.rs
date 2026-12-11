@@ -46,10 +46,19 @@ fn community_links_in_help_and_about() {
     d.ok("ui.key", json!({"key": "Escape"}));
     d.frames(3);
     assert!(d.ids("about.").is_empty(), "Escape closes About");
-    // WC17: Import mode is the Library page now, not the old Home screen with its link row.
+    // WC17: the first tab is the Library page now, not the old Home screen with its link row. Its
+    // old header id still opens it, and the tab needs no loaded cut.
+    d.click("header.mode.import");
+    d.frames(2);
+    assert!(d.has("library.change"), "header.mode.import is still an alias");
+    assert!(d.has("header.mode.library"), "the tab has its own id");
+    // The canonical command, and WC17's id, reach the same page.
+    d.ok("engine.execute", json!({"command": "mode.library", "params": {}}));
+    d.frames(3);
+    assert!(d.has("library.change"), "mode.library shows the Library page");
     d.ok("engine.execute", json!({"command": "mode.import", "params": {}}));
     d.frames(3);
-    assert!(d.has("library.change"), "Import mode shows the Library page");
+    assert!(d.has("library.change"), "mode.import is still an alias");
     assert!(d.ids("import.link.").is_empty(), "the old Home link row is gone");
     d.snapshot("library");
 }
