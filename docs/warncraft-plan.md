@@ -743,7 +743,17 @@ record is at the end of this section.
   checks both spans). `cargo test -p filmcraft-ui-egui --test it` is green (877 passed, 8 ignored),
   and fmt and clippy `-D warnings` are clean for `filmcraft-engine` and `filmcraft-ui-egui`. The test
   scrolls the Review panel before clicking New annotation because selecting an annotation scrolls its
-  inspector header into view, which can leave the button clipped. No live check on the scratch cut.
+  inspector header into view, which can leave the button clipped.
+- **Live check (2026-12-11):** against the work copy
+  (`work/fr-stranger-things-s01e04-fr-stranger-things-s01e04`) in a `--control 9886` session with
+  `FILMCRAFT_AUTOMATION_WRITE_ROOT` set. From the Review panel's Events tab: choosing the topic
+  Violence › Torture cruelty and clicking New annotation at the playhead (frame 48) created a draft
+  spanning `[2002, 4004]` ms; then `markers.markIn` / `markers.markOut` at frames 24 and 47 and
+  another click created one spanning `[1001, 2002]` ms (the out point rounds up to the frame
+  boundary). Both appeared in the list, the second selected in the Inspector with its topic and
+  tier 1, and the status line confirmed the creation; the cut went from 5 to 7 annotations.
+  `annotations.json`, `edits.json` and `history/` were restored from a pre-run snapshot, so the work
+  copy is back at 5.
 - Scratch only: the real cut was not touched; the work copy is `~/workspace/warncraft/work` with
   `FILMCRAFT_AUTOMATION_WRITE_ROOT` set.
 
