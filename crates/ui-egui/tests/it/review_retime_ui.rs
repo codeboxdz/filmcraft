@@ -507,3 +507,96 @@ fn new_annotation_makes_a_draft_from_a_topic_on_the_playhead_or_the_marks() {
     assert_eq!(d.history_ops(&cut), ops + 2, "one more create line");
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
+
+/// Scroll the Review panel until `id` is inside it, then click: the panel is shorter than its
+/// content, so a section below the inspector starts off-screen.
+fn click_in_review_panel(d: &mut Driver, id: &str) {
+    for _ in 0..16 {
+        let panel = d.rect("panel.Review");
+        let r = d.rect(id);
+        if r[1] >= panel[1] && r[1] + r[3] <= panel[1] + panel[3] {
+            break;
+        }
+        let dy = if r[1] < panel[1] { 300.0 } else { -300.0 };
+        d.ok("ui.scroll", serde_json::json!({"x": panel[0] + 20.0, "y": panel[1] + panel[3] / 2.0, "dy": dy}));
+        d.frames(2);
+    }
+    d.click(id);
+    d.frames(3);
+}
+
+/// Step 5: preset rectangle, export through the panel button, then apply a crop-sized result
+/// through the command and find it over the main track on the rectangle.
+#[test]
+fn patch_preset_export_and_apply_round_trip() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    let (fw, fh) = {
+        let q = d.harness.state().session.active_sequence().unwrap();
+        (q.settings.width, q.settings.height)
+    };
+    click_in_review_panel(&mut d, "review.patch.center");
+    let rect = d.harness.state().ui.review_panel.patch_rect;
+    assert_eq!(rect, Some([0.25, 0.25, 0.5, 0.5]), "the preset centres a half-frame rectangle");
+
+    d.exec("playhead.set", serde_json::json!({"frame": 24}));
+    d.exec("markers.markIn", serde_json::json!({}));
+    d.exec("playhead.set", serde_json::json!({"frame": 72}));
+    d.exec("markers.markOut", serde_json::json!({}));
+    d.frames(2);
+    click_in_review_panel(&mut d, "review.patch.export");
+
+    let patches = cut.join("review/patches");
+    let jobs: Vec<PathBuf> = std::fs::read_dir(&patches).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    assert_eq!(jobs.len(), 1, "one patch job was exported: {jobs:?}");
+    let job_dir = &jobs[0];
+    for name in ["frame.png", "mask.png", "patch.json"] {
+        assert!(job_dir.join(name).is_file(), "{name} was written");
+    }
+    let sidecar: Value = serde_json::from_slice(&std::fs::read(job_dir.join("patch.json")).unwrap()).unwrap();
+    let want = |f: f64, n: f64| (f * n).round() as i64;
+    assert_eq!(
+        sidecar["rect"],
+        serde_json::json!({"x": want(0.25, fw as f64), "y": want(0.25, fh as f64), "w": want(0.5, fw as f64), "h": want(0.5, fh as f64)}),
+        "the sidecar carries the rectangle in frame pixels"
+    );
+    let job_id = sidecar["job"].as_str().unwrap().to_string();
+    assert!(d.has(&format!("review.patch.row.{job_id}")), "the job is listed in the panel");
+
+    // A crop-sized result, as a crop-and-inpaint tool returns.
+    let result = cut.join("result.png");
+    image::RgbaImage::from_pixel(64, 36, image::Rgba([200, 40, 40, 255])).save(&result).unwrap();
+    let applied = d.exec("review.patchApply", serde_json::json!({"cutDir": cut.to_string_lossy(), "job": job_id, "path": result.to_string_lossy()}));
+    assert_eq!(applied["fit"], "contain");
+    let mark_in = d.harness.state().session.active_sequence().unwrap().mark_in.unwrap();
+    let seq = d.harness.state().session.active_sequence().unwrap();
+    let top = seq.video_tracks.last().unwrap();
+    assert_eq!(top.items.len(), 1, "the result sits alone on the top track");
+    assert_eq!(top.items[0].range().start, mark_in, "it starts at the marked range");
+    let motion = top.items[0].effect("motion").unwrap();
+    let pos = motion.param("position").unwrap().value.clone();
+    assert_eq!(pos, filmcraft_project::ParamValue::Vec2(filmcraft_geom::Vec2::new(fw as f64 / 2.0, fh as f64 / 2.0)), "centred on the rectangle");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
+/// Drawing the rectangle on the Program picture: arm, drag a quarter-to-three-quarter box, and
+/// the stored rectangle follows the picture fractions.
+#[test]
+fn patch_rectangle_drags_on_the_program_picture() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    d.harness.state_mut().ui.review_panel.patch_rect = None;
+    click_in_review_panel(&mut d, "review.patch.arm");
+    assert!(d.has("review.patch.draw"), "while armed the picture advertises the draw surface");
+    let pic = d.rect("program.picture");
+    let from = egui::pos2(pic[0] + pic[2] * 0.25, pic[1] + pic[3] * 0.25);
+    let to = egui::pos2(pic[0] + pic[2] * 0.75, pic[1] + pic[3] * 0.75);
+    d.drag(from, to, false);
+    let rect = d.harness.state().ui.review_panel.patch_rect.expect("the drag sets a rectangle");
+    assert!((rect[0] - 0.25).abs() < 0.05 && (rect[1] - 0.25).abs() < 0.05, "starts at the press: {rect:?}");
+    assert!(rect[2] > 0.3 && rect[3] > 0.3, "covers most of the drag: {rect:?}");
+    assert!(rect[0] + rect[2] <= 1.0 && rect[1] + rect[3] <= 1.0, "stays inside the frame: {rect:?}");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}

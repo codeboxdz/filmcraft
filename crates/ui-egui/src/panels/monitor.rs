@@ -226,6 +226,34 @@ fn shown_view(saved: &crate::state::MonitorView, cinema: bool) -> crate::state::
     mv
 }
 
+/// The Program picture's overlays, in paint order. An armed eyedropper owns clicks on the
+/// picture: the overlays would sit on top and take them (the selected clip's transform handles
+/// cover it, #1023). While the patch rectangle is being drawn it owns the picture instead; when
+/// it is not armed it only draws, above the clip overlays.
+#[allow(clippy::too_many_arguments)]
+fn picture_overlays(
+    app: &mut FilmcraftApp,
+    ui: &mut egui::Ui,
+    pic_resp: &egui::Response,
+    pic: Rect,
+    frame_size: (u32, u32),
+    target: Target,
+    rate: filmcraft_time::FrameRate,
+    time: Tick,
+) {
+    if app.ui.eyedropper.is_some() {
+        eyedropper(app, ui, pic_resp, pic, target, rate, time);
+    } else if app.ui.review_panel.patch_armed {
+        crate::panels::review::patch_overlay(app, ui, pic, frame_size);
+    } else {
+        crate::panels::graphics::monitor_overlay(app, ui, pic, frame_size);
+        crate::panels::masks::monitor_overlay(app, ui, pic, frame_size);
+        crate::panels::motion_path::monitor_overlay(app, ui, pic, frame_size);
+        crate::panels::transform_handles::monitor_overlay(app, ui, pic, frame_size);
+        crate::panels::review::patch_overlay(app, ui, pic, frame_size);
+    }
+}
+
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, which: Which) {
     let t = app.tokens;
     let ctx = ui.ctx().clone();
@@ -404,16 +432,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, which: Which)
         monitor_view::zoom_pan_input(app, ui, which, video_area, pic, display_w, ppp);
     }
     if which == Which::Program && show_picture {
-        // an armed eyedropper owns clicks on the picture: the overlays would sit on top and take
-        // them (the selected clip's transform handles cover it, #1023)
-        if app.ui.eyedropper.is_some() {
-            eyedropper(app, ui, &pic_resp, pic, target, rate, time);
-        } else {
-            crate::panels::graphics::monitor_overlay(app, ui, pic, frame_size);
-            crate::panels::masks::monitor_overlay(app, ui, pic, frame_size);
-            crate::panels::motion_path::monitor_overlay(app, ui, pic, frame_size);
-            crate::panels::transform_handles::monitor_overlay(app, ui, pic, frame_size);
-        }
+        picture_overlays(app, ui, &pic_resp, pic, frame_size, target, rate, time);
     }
     if show_picture {
         monitor_view::guides(app, ui, which, video_area, pic, frame_size);

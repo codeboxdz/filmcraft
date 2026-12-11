@@ -98,6 +98,18 @@ pub struct State {
     /// The topic (a full taxonomy slug) that New annotation uses. Kept between sessions, so a
     /// reviewer who marks one kind of moment many times picks it once.
     pub new_topic: String,
+    /// The patch rectangle as fractions of the Program frame ([x, y, w, h]). Kept between
+    /// sessions like `new_topic`; drawn and dragged on the Program monitor while armed.
+    #[serde(default)]
+    pub patch_rect: Option<[f64; 4]>,
+    /// While true, the Program picture belongs to the patch rectangle: dragging draws, moves and
+    /// resizes it instead of the clip overlays. Never persisted.
+    #[serde(skip)]
+    pub patch_armed: bool,
+    /// The cut's exported patch jobs (`review.patches`), newest first. Refreshed on load, export
+    /// and apply. Never persisted.
+    #[serde(skip)]
+    pub patch_jobs: Vec<Value>,
     #[serde(skip)]
     pub lane_scroll: f32,
     #[serde(skip)]
@@ -141,6 +153,7 @@ fn poll(app: &mut FilmcraftApp, state: &mut State, ctx: &egui::Context) {
             state.detail = Some(Arc::clone(&detail));
             state.selected = None;
             refresh_annotations(app, state);
+            refresh_patches(app, state);
             refresh_shots(app, state);
             open_video(app, state, &detail);
         }
@@ -534,6 +547,7 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         list(app, ui, state, &rows);
         annotation_list(app, ui, state);
         inspector(app, ui, state);
+        patches_section(app, ui, state);
         export_section(app, ui, state);
         if detail.peaks.is_none() {
             ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
@@ -658,6 +672,267 @@ fn create_annotation(app: &mut FilmcraftApp, state: &mut State) {
                 None => state.message = tl!("Annotation created.").to_string(),
             }
         }
+        Err(e) => state.message = e.to_string(),
+    }
+}
+
+/// The span a patch job covers, in sequence ticks, and where it came from: the selected
+/// annotation's span, else the In/Out marks, else two seconds from the playhead (the same span
+/// New annotation proposes). `None` when no sequence is open.
+fn patch_span(app: &FilmcraftApp, state: &State) -> Option<(Tick, Tick, String)> {
+    let seq = app.session.active_sequence()?;
+    let rate = seq.settings.frame_rate;
+    let fps = afif_time::Fps::new(u32::try_from(rate.num).ok()?, u32::try_from(rate.den).ok()?)?;
+    let frames = |ms: i64| fps.ms_to_frame(ms);
+    if let Some(id) = state.selected_annotation.as_deref()
+        && let Some(ann) = state.annotations.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+    {
+        let span = ann.get("span_ms").and_then(Value::as_array)?;
+        let (start, end) = (frames(span.first()?.as_i64()?), frames(span.get(1)?.as_i64()?));
+        if end > start {
+            return Some((rate.tick_of(start), rate.tick_of(end), tl!("selected annotation").to_string()));
+        }
+    }
+    let secs = seq.duration().seconds();
+    let duration_ms = if secs.is_finite() && secs > 0.0 { (secs * 1000.0) as i64 } else { return None };
+    let (mark_in, mark_out) = (seq.mark_in, seq.mark_out);
+    let [start_ms, end_ms] = proposed_span(rate, app.session.playhead(), mark_in, mark_out, duration_ms)?;
+    let from = if mark_in.is_some() && mark_out.is_some() { tl!("In/Out marks") } else { tl!("playhead") };
+    Some((rate.tick_of(frames(start_ms)), rate.tick_of(frames(end_ms)), from.to_string()))
+}
+
+/// The Patches section: rectangle, span, export, and the cut's patch jobs with their results'
+/// import. Every action is a `review.patch*` command except the result file picker.
+fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    let t = app.tokens;
+    egui::CollapsingHeader::new(tl!("Patches")).default_open(true).show(ui, |ui| {
+        let seq_size = app.session.active_sequence().map(|q| (q.settings.width, q.settings.height));
+        let span = patch_span(app, state);
+        let range_text = match (&span, seq_size) {
+            (Some((start, end, from)), _) => {
+                let secs = |t: Tick| t.0 as f64 / filmcraft_time::TICKS_PER_SECOND as f64;
+                format!("{:.1}–{:.1}s · {}", secs(*start), secs(*end), tlf!("from {from}", from = from.as_str()))
+            }
+            _ => tl!("No span: open the cut's sequence.").to_string(),
+        };
+        let r = ui.label(&range_text);
+        app.auto.add_response("review.patch.range", &r, tl!("Patch span"));
+        match state.patch_rect {
+            Some(mut rect) => {
+                let mut pct = [rect[0] * 100.0, rect[1] * 100.0, rect[2] * 100.0, rect[3] * 100.0];
+                ui.horizontal(|ui| {
+                    for (i, name) in ["X", "Y", "W", "H"].iter().enumerate() {
+                        ui.label(*name);
+                        let v = ui.add(egui::DragValue::new(&mut pct[i]).range(0.0..=100.0).speed(0.5).suffix("%"));
+                        app.auto.add_response(&format!("review.patch.field.{name}"), &v, name);
+                    }
+                });
+                if pct.iter().zip(&rect).any(|(a, b)| (a / 100.0 - b).abs() > f64::EPSILON) {
+                    rect = [pct[0] / 100.0, pct[1] / 100.0, pct[2] / 100.0, pct[3] / 100.0];
+                    rect[2] = rect[2].min(1.0 - rect[0]).max(0.005);
+                    rect[3] = rect[3].min(1.0 - rect[1]).max(0.005);
+                    state.patch_rect = Some(rect);
+                }
+                if let Some((fw, fh)) = seq_size {
+                    let px = format!("{}×{} of {fw}×{fh} px", (rect[2] * fw as f64).round() as i64, (rect[3] * fh as f64).round() as i64,);
+                    let r = ui.label(egui::RichText::new(px).color(t.text_dim));
+                    app.auto.add_response("review.patch.rectPx", &r, tl!("Patch rectangle size"));
+                }
+            }
+            None => {
+                let r = ui.label(egui::RichText::new(tl!("No rectangle yet: draw one on the Program monitor or use a preset.")).color(t.text_dim));
+                app.auto.add_response("review.patch.rectNone", &r, tl!("Patch rectangle"));
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            let arm = ui.selectable_label(state.patch_armed, tl!("Draw rectangle"));
+            app.auto.add_response("review.patch.arm", &arm, tl!("Draw rectangle on the Program monitor"));
+            if arm.clicked() {
+                state.patch_armed = !state.patch_armed;
+            }
+            let full = ui.button(tl!("Full frame"));
+            app.auto.add_response("review.patch.full", &full, tl!("Full frame rectangle"));
+            if full.clicked() {
+                state.patch_rect = Some([0.0, 0.0, 1.0, 1.0]);
+            }
+            let center = ui.button(tl!("Center half"));
+            app.auto.add_response("review.patch.center", &center, tl!("Center half rectangle"));
+            if center.clicked() {
+                state.patch_rect = Some([0.25, 0.25, 0.5, 0.5]);
+            }
+            let clear = ui.add_enabled(state.patch_rect.is_some(), egui::Button::new(tl!("Clear")));
+            app.auto.add_response("review.patch.clear", &clear, tl!("Clear rectangle"));
+            if clear.clicked() {
+                state.patch_rect = None;
+            }
+        });
+        let can_export = state.detail.is_some() && seq_size.is_some() && state.patch_rect.is_some() && span.is_some();
+        let export = ui.add_enabled(can_export, egui::Button::new(tl!("Export patch frame")));
+        app.auto.add_response("review.patch.export", &export, tl!("Export patch frame and mask"));
+        if export.clicked()
+            && let (Some((fw, fh)), Some(rect), Some((start, end, _))) = (seq_size, state.patch_rect, span)
+        {
+            let (fw, fh) = (i64::from(fw), i64::from(fh));
+            let x = ((rect[0] * fw as f64).round() as i64).clamp(0, (fw - 1).max(0));
+            let y = ((rect[1] * fh as f64).round() as i64).clamp(0, (fh - 1).max(0));
+            let w = (((rect[2] * fw as f64).round() as i64).max(1)).min(fw - x);
+            let h = (((rect[3] * fh as f64).round() as i64).max(1)).min(fh - y);
+            let cut = state.cut_path.trim().to_string();
+            match app
+                .session
+                .execute("review.patchExport", json!({"cutDir": cut, "rect": {"x": x, "y": y, "w": w, "h": h}, "startTick": start.0, "endTick": end.0}))
+            {
+                Ok(v) => {
+                    state.message = tlf!("Patch exported to {dir}.", dir = v["dir"].as_str().unwrap_or_default()).to_string();
+                    refresh_patches(app, state);
+                }
+                Err(e) => state.message = e.to_string(),
+            }
+        }
+        let jobs = state.patch_jobs.clone();
+        for job in &jobs {
+            let Some(id) = job["job"].as_str() else { continue };
+            let rect = &job["rect"];
+            let secs = |key: &str| job[key].as_i64().unwrap_or(0) as f64 / filmcraft_time::TICKS_PER_SECOND as f64;
+            let text =
+                format!("{id} · {:.1}–{:.1}s · {}×{}", secs("startTick"), secs("endTick"), rect["w"].as_i64().unwrap_or(0), rect["h"].as_i64().unwrap_or(0),);
+            ui.horizontal(|ui| {
+                let r = ui.label(&text);
+                app.auto.add_response(&format!("review.patch.row.{id}"), &r, tl!("Patch job"));
+                let cut = state.cut_path.trim().to_string();
+                let job_id = id.to_string();
+                let b = ui.button(tl!("Import result…"));
+                app.auto.add_response(&format!("review.patch.apply.{id}"), &b, tl!("Import patch result"));
+                if b.clicked() {
+                    app.pick_ui(
+                        crate::native_dialogs::FileDialog::open_file(tl!("Patch result"), &["png", "jpg", "jpeg", "tiff", "bmp", "mp4", "mov", "mkv", "webm"]),
+                        move |app, paths| {
+                            let Some(path) = paths.into_iter().next() else { return };
+                            let mut state = std::mem::take(&mut app.ui.review_panel);
+                            match app.session.execute("review.patchApply", json!({"cutDir": cut, "job": job_id, "path": path})) {
+                                Ok(_) => {
+                                    state.message = tl!("Patch result placed over the main track.").to_string();
+                                    refresh_patches(app, &mut state);
+                                }
+                                Err(e) => state.message = e.to_string(),
+                            }
+                            app.ui.review_panel = state;
+                        },
+                    );
+                }
+            });
+        }
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatchGrab {
+    Move,
+    Tl,
+    Tr,
+    Bl,
+    Br,
+    New,
+}
+
+#[derive(Clone)]
+struct PatchDrag {
+    grab: PatchGrab,
+    start: egui::Pos2,
+    orig: [f64; 4],
+}
+
+fn patch_clamp(mut rect: [f64; 4], pic: Rect) -> [f64; 4] {
+    let min_w = (8.0 / pic.width().max(1.0) as f64).min(0.05);
+    let min_h = (8.0 / pic.height().max(1.0) as f64).min(0.05);
+    rect[2] = rect[2].clamp(min_w, 1.0);
+    rect[3] = rect[3].clamp(min_h, 1.0);
+    rect[0] = rect[0].clamp(0.0, 1.0 - rect[2]);
+    rect[1] = rect[1].clamp(0.0, 1.0 - rect[3]);
+    rect
+}
+
+/// The patch rectangle on the Program picture. Drawn whenever one is set; dragged only while
+/// armed (see [`State::patch_armed`]), when the monitor gives it the picture instead of the clip
+/// overlays. Coordinates are fractions of the frame, so zoom and pan move with the picture.
+pub fn patch_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, frame: (u32, u32)) {
+    if frame.0 == 0 || frame.1 == 0 || pic.width() < 1.0 || pic.height() < 1.0 {
+        return;
+    }
+    let t = app.tokens;
+    let mut state = std::mem::take(&mut app.ui.review_panel);
+    let armed = state.patch_armed && app.ui.tool == crate::state::Tool::Selection;
+    let to_screen = |n: [f64; 4]| {
+        Rect::from_min_size(pic.min + vec2(n[0] as f32 * pic.width(), n[1] as f32 * pic.height()), vec2(n[2] as f32 * pic.width(), n[3] as f32 * pic.height()))
+    };
+    let to_norm = |p: egui::Pos2| egui::pos2(((p.x - pic.min.x) / pic.width()).clamp(0.0, 1.0), ((p.y - pic.min.y) / pic.height()).clamp(0.0, 1.0));
+    if let Some(rect) = state.patch_rect {
+        let screen = to_screen(rect);
+        ui.painter().rect_stroke(screen, 0.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
+        app.auto.add("review.patch.rect", screen, tl!("Patch rectangle"));
+        for (name, corner) in [("tl", screen.min), ("tr", screen.right_top()), ("bl", screen.left_bottom()), ("br", screen.max)] {
+            let h = Rect::from_center_size(corner, vec2(9.0, 9.0));
+            ui.painter().rect_filled(h, 1.0, t.accent);
+            if armed {
+                app.auto.add(&format!("review.patch.handle.{name}"), h, tl!("Patch rectangle corner"));
+            }
+        }
+    }
+    if armed {
+        app.auto.add("review.patch.draw", pic, tl!("Draw patch rectangle"));
+        let resp = ui.interact(pic, egui::Id::unique("review-patch"), Sense::click_and_drag());
+        let drag_id = egui::Id::unique("review-patch-drag");
+        let grab_at = |p: egui::Pos2| -> PatchGrab {
+            if let Some(rect) = state.patch_rect {
+                let screen = to_screen(rect);
+                for (grab, corner) in
+                    [(PatchGrab::Tl, screen.min), (PatchGrab::Tr, screen.right_top()), (PatchGrab::Bl, screen.left_bottom()), (PatchGrab::Br, screen.max)]
+                {
+                    if p.distance(corner) < 12.0 {
+                        return grab;
+                    }
+                }
+                if screen.contains(p) {
+                    return PatchGrab::Move;
+                }
+            }
+            PatchGrab::New
+        };
+        if resp.drag_started_by(egui::PointerButton::Primary)
+            && let Some(p) = ui.input(|i| i.pointer.press_origin()).or_else(|| resp.interact_pointer_pos())
+        {
+            let grab = grab_at(p);
+            let orig = state.patch_rect.unwrap_or([0.0, 0.0, 0.0, 0.0]);
+            ui.data_mut(|d| d.insert_temp(drag_id, PatchDrag { grab, start: to_norm(p), orig }));
+        }
+        let drag: Option<PatchDrag> = ui.data(|d| d.get_temp(drag_id));
+        if let (Some(d), Some(cur)) = (drag, resp.interact_pointer_pos().filter(|_| resp.dragged_by(egui::PointerButton::Primary))) {
+            let cur = to_norm(cur);
+            let (sx, sy) = (f64::from(d.start.x), f64::from(d.start.y));
+            let (cx, cy) = (f64::from(cur.x), f64::from(cur.y));
+            let (ox, oy, ow, oh) = (d.orig[0], d.orig[1], d.orig[2], d.orig[3]);
+            let rect = match d.grab {
+                PatchGrab::New => patch_clamp([sx.min(cx), sy.min(cy), (cx - sx).abs(), (cy - sy).abs()], pic),
+                PatchGrab::Move => patch_clamp([ox + (cx - sx), oy + (cy - sy), ow, oh], pic),
+                PatchGrab::Tl => patch_clamp([cx.min(ox + ow), cy.min(oy + oh), (ox + ow - cx).abs(), (oy + oh - cy).abs()], pic),
+                PatchGrab::Tr => patch_clamp([ox.min(cx), cy.min(oy + oh), (cx - ox).abs(), (oy + oh - cy).abs()], pic),
+                PatchGrab::Bl => patch_clamp([cx.min(ox + ow), oy.min(cy), (ox + ow - cx).abs(), (cy - oy).abs()], pic),
+                PatchGrab::Br => patch_clamp([ox.min(cx), oy.min(cy), (cx - ox).abs(), (cy - oy).abs()], pic),
+            };
+            state.patch_rect = Some(rect);
+        }
+        if resp.drag_stopped() {
+            ui.data_mut(|d| d.remove::<PatchDrag>(drag_id));
+        }
+    }
+    app.ui.review_panel = state;
+}
+
+/// Read the cut's patch jobs through the command, so the CLI and control channel list the same
+/// jobs as the panel.
+pub(crate) fn refresh_patches(app: &mut FilmcraftApp, state: &mut State) {
+    match app.session.execute("review.patches", json!({"cutDir": state.cut_path.trim()})) {
+        Ok(v) => state.patch_jobs = v.get("patches").and_then(Value::as_array).cloned().unwrap_or_default(),
         Err(e) => state.message = e.to_string(),
     }
 }

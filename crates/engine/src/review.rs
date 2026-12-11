@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use afif_review::{AnnotationPatch, AnnotationStore, new_annotation_id};
 use serde_json::{Value, json};
 
+pub mod patch;
 pub mod peaks;
 pub mod shots;
 
@@ -21,7 +22,7 @@ const MAX_REVIEW_WRITE_ROOTS: usize = 16;
 use crate::commands::bad;
 use crate::{Result, Session};
 
-fn cut_dir(p: &Value) -> crate::Result<PathBuf> {
+pub(crate) fn cut_dir(p: &Value) -> crate::Result<PathBuf> {
     let Some(cut_arg) = p.get("cutDir").and_then(Value::as_str) else {
         return Err(bad("review", "need cutDir"));
     };
@@ -391,7 +392,7 @@ pub(crate) fn create_annotation(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The sequence's frame rate as an exact rate; an error naming `cmd` when it has none.
-fn sequence_fps(cmd: &str, s: &Session) -> crate::Result<afif_time::Fps> {
+pub(crate) fn sequence_fps(cmd: &str, s: &Session) -> crate::Result<afif_time::Fps> {
     let rate = s.sequence_rate();
     afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0))
         .ok_or_else(|| bad(cmd, "the sequence has no valid frame rate"))
@@ -440,7 +441,7 @@ pub fn default_span_ms(fps: afif_time::Fps, playhead_ms: i64, marks_ms: Option<[
     Some([fps.frame_to_ms(start), fps.frame_to_ms(end)])
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(i64::MAX)
 }
 

@@ -784,3 +784,41 @@ record is at the end of this section.
 - Verified: the full `filmcraft-ui-egui` integration suite (877 passed, 8 ignored), its lib suite
   (414 passed, 1 ignored) and clippy `-D warnings`; `links_ui` asserts that both header ids and both
   command ids reach the Library page.
+
+## 33. Step 5 / WC19: patch export and apply (2026-12-11)
+
+Decisions (the step's one-line spec left these open):
+
+- **W18 (file round-trip, no tool contacted):** `review.patchExport {cutDir, rect, startTick,
+  endTick}` renders the full-resolution Program frame at the span start (the `file.exportFrame`
+  path) and writes `<cut>/review/patches/<job>/frame.png`, `mask.png` (white rectangle on black,
+  full frame size) and `patch.json`. The reviewer runs an external inpainting tool (ComfyUI or by
+  hand) and brings back one result file; nothing here talks to a server. Export writes go through
+  the same write-root guard as every other review write (B2).
+- **W19 (apply):** `review.patchApply {cutDir, job, path}` imports the result (`file.import`),
+  places it with `timeline.place` on a new top video track for the job span (`audio: false`), then
+  sets Motion: a result exactly the rectangle's size lands centred on the rectangle at
+  `100 * rect_w / result_w` percent; a full-frame result gets no transform; anything else is
+  contain-fitted inside the rectangle. Three undo steps (import, place, transforms), like
+  Export Frame's optional import.
+- **W20 (span and rectangle):** the span is the selected annotation's, else the In/Out marks, else
+  two seconds from the playhead (the New annotation proposal). The rectangle is fractions of the
+  frame, drawn by dragging on the Program monitor while armed (the panel's Draw button gives it
+  the picture instead of the clip overlays), fine-tuned with X/Y/W/H percent fields, or preset
+  (Full frame, Center half). It persists between sessions, like `new_topic`.
+- **Verified:** 4 engine tests in `crates/engine/src/review/patch.rs` (export writes frame, mask
+  pixels and sidecar and lists the job; bad rects and inverted spans write nothing; a crop result
+  applies at position `[64, 36]` scale 100 on a new top track over the span; a full-frame result
+  needs no transform) and 2 panel tests in `review_retime_ui.rs` (preset → export button → apply
+  round trip; armed drag on `program.picture` sets the rectangle). Engine lib 998 passed, ui-egui
+  integration 879 passed / 8 ignored, ui lib 414 passed, clippy `-D warnings` and fmt clean. No
+  dependency or asset changes; `cargo xtask wasm` not run (target not installed, §29 baseline).
+- **Live check (2026-12-11)** on a throwaway reflink copy (deleted after; `work/` identical to its
+  snapshot): marks at frames 24/47, armed drag at 25%–75% of the picture set
+  `patch_rect = [0.25, 0.25, 0.5, 0.5]` and drew the rectangle on the Program monitor; Export
+  wrote `patch_1796982763973_3a02d183` (rect 720×360 at 360,180 of 1440×720, span ticks for
+  frames 24–48); an ffmpeg crop-and-blur result applied with `fit: contain`, position `[720, 360]`,
+  scale 100, and the blurred logo showed composited in the rectangle. Two control-channel notes:
+  `ui.focus {}` first or synthetic clicks land nowhere, and a panel scroll must target the panel's
+  middle, not its edge (the edge sits over a field row that does not scroll).
+

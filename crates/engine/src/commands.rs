@@ -4355,6 +4355,25 @@ fn build() -> Vec<CommandSpec> {
         always,
         crate::review::make_annotation
     ));
+    v.push(cmd!(
+        "review.patchExport",
+        "Export patch frame",
+        [],
+        None,
+        r#"{"cutDir":path,"rect":{"x":int,"y":int,"w":int,"h":int},"startTick":int,"endTick":int}"#,
+        always,
+        crate::review::patch::export_patch
+    ));
+    v.push(query!("review.patches", "Patch jobs", r#"{"cutDir":path}"#, crate::review::patch::list_patches));
+    v.push(cmd!(
+        "review.patchApply",
+        "Apply patch result",
+        [],
+        None,
+        r#"{"cutDir":path,"job":str?,"path":str,"rect":{"x":int,"y":int,"w":int,"h":int}?,"startTick":int?,"endTick":int?}"#,
+        always,
+        crate::review::patch::apply_patch
+    ));
     // Edit ▸ Label ▸ <colour>, Paste Attributes, subclips, Video / Audio Options, Replace With Clip…
     // and their menu order
     crate::clip_ops::apply_layout(&mut v);
