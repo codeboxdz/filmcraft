@@ -424,3 +424,90 @@ fn a_drag_snaps_to_a_real_shot_start_and_shift_uses_the_grid() {
     let (stale, kind) = retime_to_shot(true, false);
     assert_eq!(kind, 1, "stale shots add no candidate, got {stale}");
 }
+
+/// The annotations in the scratch cut's file right now, as the engine lists them.
+fn listed(d: &mut Driver, cut: &Path) -> Vec<Value> {
+    let all = d.exec("review.annotations", serde_json::json!({"cutDir": cut.to_string_lossy()}));
+    all["annotations"].as_array().cloned().unwrap_or_default()
+}
+
+/// Click New annotation, scrolling the Review panel until the button is inside it: selecting an
+/// annotation scrolls its inspector header into view, which can leave the button clipped above.
+fn click_new_annotation(d: &mut Driver) {
+    for _ in 0..12 {
+        let panel = d.rect("panel.Review");
+        let button = d.rect("review.newAnnotation");
+        if button[1] >= panel[1] && button[1] + button[3] <= panel[1] + panel[3] {
+            break;
+        }
+        let dy = if button[1] < panel[1] { 300.0 } else { -300.0 };
+        d.ok("ui.scroll", serde_json::json!({"x": panel[0] + 20.0, "y": panel[1] + panel[3] / 2.0, "dy": dy}));
+        d.frames(2);
+    }
+    d.ok("ui.click", serde_json::json!({"id": "review.newAnnotation"}));
+    d.frames(4);
+}
+
+/// The one annotation that is in the file now and was not in `before`.
+fn the_new_one(d: &mut Driver, cut: &Path, before: &[Value]) -> Value {
+    let known: Vec<&str> = before.iter().filter_map(|a| a["id"].as_str()).collect();
+    let fresh: Vec<Value> = listed(d, cut).into_iter().filter(|a| a["id"].as_str().is_some_and(|id| !known.contains(&id))).collect();
+    assert_eq!(fresh.len(), 1, "exactly one annotation was made: {fresh:?}");
+    fresh[0].clone()
+}
+
+#[test]
+fn new_annotation_makes_a_draft_from_a_topic_on_the_playhead_or_the_marks() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    // The cut's own language is what the description is written in.
+    let mut detail = load_cut_detail(&cut);
+    detail.summary.language = Some("fr".to_string());
+    d.harness.state_mut().ui.review_panel.detail = Some(Arc::new(detail));
+    d.frames(4);
+
+    let rate = d.harness.state().session.sequence_rate();
+    let fps = afif_time::Fps::new(u32::try_from(rate.num).unwrap(), u32::try_from(rate.den).unwrap()).unwrap();
+    let seconds = d.harness.state().session.active_sequence().unwrap().duration().seconds();
+    assert!(seconds > 8.0, "the demo sequence must be long enough for the frames used here; it is {seconds} s");
+    let ops = d.history_ops(&cut);
+    let before = listed(&mut d, &cut);
+
+    d.harness.state_mut().ui.review_panel.new_topic = "violence.fighting".to_string();
+    d.frames(2);
+
+    // No marks: the topic on two seconds from the playhead.
+    d.exec("playhead.set", serde_json::json!({"frame": 48}));
+    d.frames(2);
+    click_new_annotation(&mut d);
+    let made = the_new_one(&mut d, &cut, &before);
+    assert_eq!(made["topic"]["slug"], "violence.fighting");
+    assert_eq!(made["state"], "draft");
+    assert_eq!(made["evidence"], serde_json::json!([]), "no suggestion behind it, so no evidence links");
+    assert_eq!(made["description"]["fr"], "Coups de poing, slapstick, combat à mains nues");
+    let (start, end) = (made["span_ms"][0].as_i64().unwrap(), made["span_ms"][1].as_i64().unwrap());
+    assert_eq!(start, fps.frame_to_ms(48), "it starts on the playhead's frame");
+    assert!((end - start - 2_000).abs() <= fps.frame_to_ms(1), "two seconds long: {start}..{end}");
+    assert_eq!(d.harness.state().ui.review_panel.selected_annotation.as_deref(), made["id"].as_str(), "the new annotation is selected");
+    assert_eq!(d.history_ops(&cut), ops + 1, "one create line in the history");
+
+    // In and Out marks: the marked range, with the Out frame included.
+    let before = listed(&mut d, &cut);
+    d.exec("playhead.set", serde_json::json!({"frame": 24}));
+    d.exec("markers.markIn", serde_json::json!({}));
+    d.exec("playhead.set", serde_json::json!({"frame": 47}));
+    d.exec("markers.markOut", serde_json::json!({}));
+    d.frames(2);
+    let (mark_in, mark_out) = {
+        let q = d.harness.state().session.active_sequence().unwrap();
+        (q.mark_in, q.mark_out)
+    };
+    let (Some(mark_in), Some(mark_out)) = (mark_in, mark_out) else { panic!("In and Out were not both set: {mark_in:?} {mark_out:?}") };
+    click_new_annotation(&mut d);
+    let made = the_new_one(&mut d, &cut, &before);
+    let span = [made["span_ms"][0].as_i64().unwrap(), made["span_ms"][1].as_i64().unwrap()];
+    assert_eq!(span, [fps.frame_to_ms(rate.frame_at(mark_in)), fps.frame_to_ms(rate.frame_at(mark_out) + 1)], "the marked range, Out frame included");
+    assert_eq!(d.history_ops(&cut), ops + 2, "one more create line");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}

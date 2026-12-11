@@ -1,6 +1,7 @@
-//! Headless UI tests of File ▸ Open Project, File ▸ Open Recent and Home's Recent list with unsaved
-//! changes: once the project to open is chosen, the Save Project prompt asks Cancel / Don't Save /
-//! Save before it opens.
+//! Headless UI tests of File ▸ Open Project and File ▸ Open Recent with unsaved changes: once the
+//! project to open is chosen, the Save Project prompt asks Cancel / Don't Save / Save before it
+//! opens. (Home's Recent list went with WC17's Library page; opening a recent file goes through
+//! File ▸ Open Recent, and the Library stays on screen.)
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
@@ -44,7 +45,7 @@ impl Driver {
         self.menu("file.open")
     }
 
-    /// Where `path` is in the recent projects (File ▸ Open Recent, Home's Recent list).
+    /// Where `path` is in the recent projects (File ▸ Open Recent).
     fn recent(&mut self, path: &str) -> usize {
         self.app().session.prefs.general.recent_projects.iter().position(|p| p == path).unwrap()
     }
@@ -136,27 +137,27 @@ fn close_project_and_quit_failed_save_keep_the_prompt() {
 }
 
 #[test]
-fn home_recent_with_unsaved_changes_asks_first() {
+fn open_recent_with_unsaved_changes_asks_first() {
     let mut d = Driver::demo();
     let (dir, current, other) = projects(&mut d, "homeRecent");
     let first = d.app().session.active_sequence().unwrap().video_tracks[0].items[0].clone();
     let clip = d.edit();
     d.click("header.home");
     let i = d.recent(&other);
-    d.click(&format!("import.recent.{i}"));
+    d.menu(&format!("file.openRecent.{i}"));
     assert_eq!(d.path(), Some(current.clone()), "nothing opens before an answer");
-    assert_eq!(d.app().ui.mode, Mode::Import, "Home stays while it asks");
-    // Cancel: Home stays, with this project and its changes
+    assert_eq!(d.app().ui.mode, Mode::Import, "the Library stays while it asks");
+    // Cancel: the Library stays, with this project and its changes
     d.click("openProject.cancel");
     assert!(d.app().ui.clip_dialog.is_none());
     assert_eq!((d.path(), d.app().ui.mode), (Some(current.clone()), Mode::Import));
     assert!(d.app().session.is_dirty());
-    d.click(&format!("import.recent.{i}"));
+    d.menu(&format!("file.openRecent.{i}"));
     assert!(d.has("openProject.dontSave"));
     d.click("openProject.dontSave");
     assert!(d.app().ui.clip_dialog.is_none());
     assert_eq!(d.path(), Some(other));
-    assert_eq!(d.app().ui.mode, Mode::Edit);
+    assert_eq!(d.app().ui.mode, Mode::Import, "opening a project does not need a loaded cut");
     assert!(!d.app().session.is_dirty());
     // the project the change was made in is as it was saved
     d.exec("file.open", json!({"path": current}));
@@ -165,7 +166,7 @@ fn home_recent_with_unsaved_changes_asks_first() {
 }
 
 #[test]
-fn home_recent_save_on_a_never_saved_project_switches_to_edit_once_it_opens() {
+fn open_recent_save_on_a_never_saved_project_opens_it() {
     let mut d = Driver::demo();
     let (dir, _, other) = projects(&mut d, "homeNeverSaved");
     d.app().session.path = None;
@@ -174,12 +175,12 @@ fn home_recent_save_on_a_never_saved_project_switches_to_edit_once_it_opens() {
     d.app().hooks.pick_save = Some(Box::new(move |_| Some(saved.clone())));
     d.click("header.home");
     let i = d.recent(&other);
-    d.click(&format!("import.recent.{i}"));
+    d.menu(&format!("file.openRecent.{i}"));
     assert_eq!(d.app().ui.mode, Mode::Import);
     d.click("openProject.save");
     assert!(d.app().ui.clip_dialog.is_none());
     assert_eq!(d.path(), Some(other));
-    assert_eq!(d.app().ui.mode, Mode::Edit);
+    assert_eq!(d.app().ui.mode, Mode::Import);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

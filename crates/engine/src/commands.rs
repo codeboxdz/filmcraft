@@ -4307,6 +4307,15 @@ fn build() -> Vec<CommandSpec> {
     v.push(query!("review.shotsProgress", "Shot detection progress", "{}", |s: &mut Session, _: &Value| Ok(crate::review::shots::progress(s))));
     v.push(cmd!("review.cancelShots", "Cancel Shot Detection", [], None, "{}", always, |s, _| Ok(crate::review::shots::cancel(s))));
     v.push(cmd!(
+        "review.createAnnotation",
+        "New Annotation",
+        [],
+        None,
+        r#"{"cutDir":path,"topic":str,"startMs":int,"endMs":int,"locale":str?,"cutDurationMs":int?}"#,
+        always,
+        crate::review::create_annotation
+    ));
+    v.push(cmd!(
         "review.updateAnnotation",
         "Edit Annotation",
         [],

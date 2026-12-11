@@ -31,6 +31,35 @@ pub fn demo_session() -> Session {
     session
 }
 
+/// Open WC17's Edit/Export gate without reading a cut: the gate asks only whether the Review panel
+/// has a loaded cut. Tests that are not about the cut itself use this instead of a scratch fixture.
+pub fn mark_cut_loaded(app: &mut FilmcraftApp) {
+    app.ui.review_panel.detail = Some(std::sync::Arc::new(afif_library::CutDetail {
+        summary: afif_library::CutSummary {
+            id: "test-cut".to_string(),
+            path: afif_library::CutPath::new(std::env::temp_dir().join("warncraft-test-cut")),
+            language: None,
+            video: None,
+            video_problem: None,
+            derived: afif_library::DerivedState::Verified,
+            hits_count: 0,
+            events_count: 0,
+            has_quality: false,
+            stale: false,
+            wordlist_stamp: None,
+            subtitle_stamp: None,
+        },
+        hits: None,
+        visual_hits: None,
+        events: None,
+        quality: None,
+        preview: afif_library::PreviewFiles { proxy: None, peaks: None, sprite: None },
+        peaks: None,
+        stages: Vec::new(),
+        problems: Vec::new(),
+    }));
+}
+
 /// The usual harness: a 1600×980 window that may take up to 10 000 steps to settle.
 pub fn builder() -> HarnessBuilder<FilmcraftApp> {
     Harness::builder().with_size(egui::vec2(1600.0, 980.0)).with_max_steps(10_000)
@@ -502,7 +531,6 @@ pub trait Launch: Drive + Sized {
     fn demo() -> Self {
         Self::open(demo_session(), builder())
     }
-
     /// The demo project with snapping off, so drags land where the pointer goes; frames 1/60 s
     /// apart, as on a display.
     fn demo_snap_off() -> Self {

@@ -178,7 +178,11 @@ pub(crate) fn redo(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn ms_param(p: &Value, key: &str) -> crate::Result<i64> {
-    let cmd = "review.setSpan";
+    ms_param_for("review.setSpan", p, key)
+}
+
+/// A non-negative whole number of milliseconds from `p[key]`; errors name `cmd`.
+fn ms_param_for(cmd: &str, p: &Value, key: &str) -> crate::Result<i64> {
     let Some(v) = p.get(key) else { return Err(bad(cmd, format!("need {key}: an integer number of milliseconds"))) };
     if v.as_f64().is_none_or(|f| !f.is_finite()) || !v.is_i64() {
         return Err(bad(cmd, format!("{key} must be a finite integer, not {v}")));
@@ -193,18 +197,22 @@ fn ms_param(p: &Value, key: &str) -> crate::Result<i64> {
 /// Validate and snap a span at the WC1 frame boundary. W11: an inverted or shorter-than-one-frame
 /// span is **refused**, not silently swapped — the evidence hit decides which way it should go.
 fn snapped_span(s: &Session, start_ms: i64, end_ms: i64) -> crate::Result<[i64; 2]> {
-    const CMD: &str = "review.setSpan";
+    snapped_span_for("review.setSpan", s, start_ms, end_ms)
+}
+
+/// [`snapped_span`], with errors that name `cmd`.
+fn snapped_span_for(cmd: &str, s: &Session, start_ms: i64, end_ms: i64) -> crate::Result<[i64; 2]> {
     if end_ms.saturating_sub(start_ms) > 86_400_000 {
-        return Err(bad(CMD, "span is longer than 24 hours"));
+        return Err(bad(cmd, "span is longer than 24 hours"));
     }
     let rate = s.sequence_rate();
     let Some(fps) = afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0)) else {
-        return Err(bad(CMD, "the sequence has no valid frame rate"));
+        return Err(bad(cmd, "the sequence has no valid frame rate"));
     };
     let start_frame = fps.ms_to_frame(start_ms);
     let end_frame = fps.ms_to_frame(end_ms);
     if end_frame <= start_frame {
-        return Err(bad(CMD, format!("span [{start_ms}, {end_ms}] must be at least one frame long and start before end")));
+        return Err(bad(cmd, format!("span [{start_ms}, {end_ms}] must be at least one frame long and start before end")));
     }
     let mut end = fps.frame_to_ms(end_frame);
     if let Some(seq) = s.active_sequence() {
@@ -215,7 +223,7 @@ fn snapped_span(s: &Session, start_ms: i64, end_ms: i64) -> crate::Result<[i64; 
         }
     }
     if fps.ms_to_frame(end) <= start_frame {
-        return Err(bad(CMD, "span would end before the sequence does"));
+        return Err(bad(cmd, "span would end before the sequence does"));
     }
     Ok([fps.frame_to_ms(start_frame), end])
 }
@@ -332,6 +340,106 @@ pub(crate) fn make_annotation(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"annotation": annotation}))
 }
 
+/// Create one annotation with no suggestion behind it: a span and a topic, nothing else.
+///
+/// The afif-review create rules do the rest, so a hand-made annotation is the same shape as one made
+/// from a hit: state `draft`, no evidence links, the topic's label as the description in the cut's
+/// locale, the store's default tier, one `create` line in the history. The topic must be a full
+/// taxonomy slug (no short hit category). A span that ends after the cut is refused, not clamped:
+/// only the span the panel *proposes* is clamped (see [`default_span_ms`]).
+///
+/// The cut's length is the open sequence's (the cut's proxy), else the caller's `cutDurationMs`.
+pub(crate) fn create_annotation(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.createAnnotation";
+    let cut = write_dir(s, p)?;
+    let Some(topic) = p.get("topic").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) else {
+        return Err(bad(CMD, "need topic: a full taxonomy slug such as language.profanity"));
+    };
+    if !afif_taxonomy::exists(topic) {
+        return Err(bad(CMD, format!("unknown topic {topic:?}: use a full taxonomy slug such as language.profanity")));
+    }
+    let start_ms = ms_param_for(CMD, p, "startMs")?;
+    let end_ms = ms_param_for(CMD, p, "endMs")?;
+    if end_ms <= start_ms {
+        return Err(bad(CMD, format!("endMs ({end_ms}) must be after startMs ({start_ms})")));
+    }
+    let fps = sequence_fps(CMD, s)?;
+    let Some(duration_ms) = cut_duration_ms(s, p) else {
+        return Err(bad(CMD, "the cut's length is unknown: open its sequence, or pass cutDurationMs"));
+    };
+    // Compared in frames, not milliseconds. The cut's length is truncated to a whole millisecond but a
+    // frame start is rounded, so the span the panel proposes at the very end of the cut can be 1 ms
+    // "too long" by the clock and exactly the last frame by the grid.
+    if fps.ms_to_frame(end_ms) > fps.ms_to_frame(duration_ms) {
+        return Err(bad(CMD, format!("span [{start_ms}, {end_ms}] ends after the cut ({duration_ms} ms)")));
+    }
+    let span = snapped_span_for(CMD, s, start_ms, end_ms)?;
+    // Never English by default: the description template is filled in the cut's own language only (F5).
+    let Some(locale) = cut_locale(&cut, p) else {
+        return Err(bad(CMD, "the cut's language is unknown: pass locale (en or fr), or rebuild the cut's derived files"));
+    };
+    let patch = AnnotationPatch { cut_locale: locale, span_ms: Some(span), slug: Some(topic.to_string()), ..AnnotationPatch::default() };
+    let now = now_ms();
+    let mut store = AnnotationStore::load(&cut, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let id = new_annotation_id(now);
+    let outcome = store.create(&patch, id, now).map_err(|e| bad(CMD, e.to_string()))?;
+    let Some(after) = outcome.after else {
+        return Err(bad(CMD, "the annotation was not created"));
+    };
+    let annotation = serde_json::to_value(after).map_err(|e| bad(CMD, e.to_string()))?;
+    Ok(json!({"annotation": annotation}))
+}
+
+/// The sequence's frame rate as an exact rate; an error naming `cmd` when it has none.
+fn sequence_fps(cmd: &str, s: &Session) -> crate::Result<afif_time::Fps> {
+    let rate = s.sequence_rate();
+    afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0))
+        .ok_or_else(|| bad(cmd, "the sequence has no valid frame rate"))
+}
+
+/// The locale a new annotation's description is written in: the caller's `locale`, else the cut's own
+/// language from its verified derived files. `None` when neither is known.
+fn cut_locale(cut: &std::path::Path, p: &Value) -> Option<String> {
+    let given = p.get("locale").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
+    given.or_else(|| afif_library::load_cut_detail(cut).summary.language)
+}
+
+/// The cut's length in milliseconds: the open sequence's, else `cutDurationMs` from the caller.
+fn cut_duration_ms(s: &Session, p: &Value) -> Option<i64> {
+    if let Some(seq) = s.active_sequence() {
+        let secs = seq.duration().seconds();
+        if secs.is_finite() && secs > 0.0 {
+            return Some((secs * 1000.0) as i64);
+        }
+    }
+    p.get("cutDurationMs").and_then(Value::as_i64).filter(|ms| *ms > 0)
+}
+
+/// The span a new annotation proposes when the reviewer chose none, on whole frames.
+///
+/// With In/Out marks (`marks_ms`: the In time and the *exclusive* end, i.e. the Out frame plus one
+/// frame) it is the marked range. Without them it starts at the playhead and runs two seconds.
+/// Either way it is clamped to the cut (`duration_ms`) and is at least one frame long. `None` when
+/// the cut has no frames.
+#[must_use]
+pub fn default_span_ms(fps: afif_time::Fps, playhead_ms: i64, marks_ms: Option<[i64; 2]>, duration_ms: i64) -> Option<[i64; 2]> {
+    const DEFAULT_LEN_MS: i64 = 2_000;
+    let frames = fps.ms_to_frame(duration_ms);
+    if frames < 1 {
+        return None;
+    }
+    let (first, end_frame) = match marks_ms {
+        Some([start, end]) => (fps.ms_to_frame(start), fps.ms_to_frame(end)),
+        None => {
+            let start = fps.ms_to_frame(playhead_ms);
+            (start, fps.ms_to_frame(fps.frame_to_ms(start).saturating_add(DEFAULT_LEN_MS)))
+        }
+    };
+    let start = first.clamp(0, frames - 1);
+    let end = end_frame.clamp(start + 1, frames);
+    Some([fps.frame_to_ms(start), fps.frame_to_ms(end)])
+}
+
 fn now_ms() -> i64 {
     i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()).unwrap_or(i64::MAX)
 }
@@ -345,7 +453,10 @@ mod tests {
     use afif_model::annotations::AnnotationsFile;
     use serde_json::{Value, json};
 
-    use super::{annotations, delete_annotation, export_classification, make_annotation, nudge_span, redo, set_span, set_state, undo, update_annotation};
+    use super::{
+        annotations, create_annotation, default_span_ms, delete_annotation, export_classification, make_annotation, nudge_span, redo, set_span, set_state,
+        undo, update_annotation,
+    };
     use crate::Session;
 
     fn copy_dir(src: &Path, dst: &Path) {
@@ -564,6 +675,221 @@ mod tests {
         }
         let issues = annotations(s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
         assert!(issues["issues"].is_array(), "the validator result is inline");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The S01E04 cut's length, truncated to a whole millisecond the way `cut_duration_ms` does.
+    const CUT_MS: i64 = 3_013_260;
+
+    fn grid() -> afif_time::Fps {
+        afif_time::Fps::new(24_000, 1_001).unwrap_or(afif_time::Fps::FPS_24)
+    }
+
+    fn fixture_cut(tag: &str) -> (PathBuf, PathBuf) {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("warncraft-create-{tag}-{nanos}"));
+        let cut = root.join("cut");
+        copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-fr-s01e04"), &cut);
+        (root, cut)
+    }
+
+    fn create_params(cut: &Path, start: i64, end: i64) -> Value {
+        json!({"cutDir": cut.to_str().unwrap(), "topic": "violence.fighting", "startMs": start, "endMs": end, "locale": "fr", "cutDurationMs": CUT_MS})
+    }
+
+    fn ops_files(cut: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = fs::read_dir(cut.join("review/history"))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("ops-") && n.ends_with(".jsonl")))
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn ops_line_count(cut: &Path) -> usize {
+        ops_files(cut).iter().map(|p| fs::read_to_string(p).unwrap().lines().filter(|l| !l.trim().is_empty()).count()).sum()
+    }
+
+    /// The history line that records `id` as a change.
+    fn history_line_for(cut: &Path, id: &str) -> Option<Value> {
+        ops_files(cut)
+            .iter()
+            .flat_map(|p| fs::read_to_string(p).unwrap().lines().map(str::to_string).collect::<Vec<_>>())
+            .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .find(|v| v["id"] == id)
+    }
+
+    #[test]
+    fn a_hand_made_annotation_is_a_draft_with_no_evidence_in_the_cuts_locale() {
+        let (root, cut) = fixture_cut("make");
+        let before = snapshot(&cut);
+        let before_file: AnnotationsFile = serde_json::from_slice(&before[Path::new("review/annotations.json")]).unwrap();
+        let lines_before = ops_line_count(&cut);
+        let mut session = Session::default();
+
+        let result = create_annotation(&mut session, &create_params(&cut, 100_000, 102_000)).unwrap();
+        let ann = &result["annotation"];
+        let id = ann["id"].as_str().unwrap().to_string();
+        assert!(id.starts_with("ann_"), "{id}");
+        assert_eq!(ann["topic"]["slug"], "violence.fighting");
+        assert_eq!(ann["topic"]["tier"], 1, "the tier is afif-review's default");
+        assert_eq!(ann["state"], "draft");
+        assert_eq!(ann["evidence"], json!([]), "no suggestion behind it, so no evidence links");
+        assert_eq!(ann["description"]["fr"], "Coups de poing, slapstick, combat à mains nues");
+        assert!(ann["description"].get("en").is_none_or(Value::is_null), "the other locale stays pending");
+        let grid = grid();
+        for (i, wanted) in [100_000_i64, 102_000].into_iter().enumerate() {
+            let got = ann["span_ms"][i].as_i64().unwrap();
+            assert_eq!(grid.snap_ms(got), got, "a span edge sits on a frame start");
+            assert!((got - wanted).abs() <= grid.frame_to_ms(1), "{got} is within a frame of {wanted}");
+        }
+
+        // The write touched review/ and nothing else.
+        for (rel, bytes) in &snapshot(&cut) {
+            if !rel.starts_with("review") {
+                assert_eq!(before.get(rel), Some(bytes), "a file outside review/ changed: {}", rel.display());
+            }
+        }
+        // One new annotation; every other annotation is exactly what it was.
+        let file: AnnotationsFile = serde_json::from_slice(&fs::read(cut.join("review/annotations.json")).unwrap()).unwrap();
+        assert_eq!(file.annotations.len(), before_file.annotations.len() + 1);
+        assert_eq!(file.annotations[..before_file.annotations.len()], before_file.annotations[..]);
+
+        // One history line, in Warnwatch's create form: op create, no before, the annotation as after.
+        assert_eq!(ops_line_count(&cut), lines_before + 1, "exactly one history line");
+        let line = history_line_for(&cut, &id).expect("a history line records the create");
+        assert_eq!(line["op"], "create");
+        assert!(line.get("before").is_none_or(Value::is_null));
+        assert_eq!(line["after"]["id"], id);
+        assert_eq!(line["after"]["topic"]["slug"], "violence.fighting");
+        assert!(line.get("undoOf").is_none_or(Value::is_null) && line.get("redoOf").is_none_or(Value::is_null));
+
+        // The list command sees it, and undo then redo take it out and bring it back.
+        let history = json!({"cutDir": cut.to_str().unwrap()});
+        let listed = annotations(&mut session, &history).unwrap();
+        assert!(listed["annotations"].as_array().unwrap().iter().any(|a| a["id"] == id));
+        undo(&mut session, &history).unwrap();
+        let undone: AnnotationsFile = serde_json::from_slice(&fs::read(cut.join("review/annotations.json")).unwrap()).unwrap();
+        assert_eq!(undone.annotations, before_file.annotations, "undo removes exactly the new annotation");
+        redo(&mut session, &history).unwrap();
+        let redone: AnnotationsFile = serde_json::from_slice(&fs::read(cut.join("review/annotations.json")).unwrap()).unwrap();
+        assert_eq!(redone.annotations.len(), before_file.annotations.len() + 1);
+        assert!(redone.annotations.iter().any(|a| a.id == id), "redo brings it back");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn create_refuses_bad_input_and_changes_nothing() {
+        let (root, cut) = fixture_cut("refuse");
+        let before = snapshot(&cut);
+        let mut session = Session::default();
+        let base = create_params(&cut, 100_000, 102_000);
+        let with = |key: &str, value: Value| {
+            let mut p = base.clone();
+            p[key] = value;
+            p
+        };
+        let without = |key: &str| {
+            let mut p = base.clone();
+            p.as_object_mut().unwrap().remove(key);
+            p
+        };
+        let cases: Vec<(&str, Value, &str)> = vec![
+            ("an unknown topic", with("topic", json!("language.nope")), "unknown topic"),
+            ("a short hit category is not a slug", with("topic", json!("profanity")), "unknown topic"),
+            ("no topic", without("topic"), "need topic"),
+            ("a blank topic", with("topic", json!("  ")), "need topic"),
+            ("end equal to start", with("endMs", json!(100_000)), "must be after"),
+            ("end before start", with("endMs", json!(50_000)), "must be after"),
+            ("a negative start", with("startMs", json!(-1)), "must not be negative"),
+            ("a fractional start", with("startMs", json!(1.5)), "integer"),
+            ("an end past the cut", with("endMs", json!(CUT_MS + 5_000)), "ends after the cut"),
+            ("no cut length known", without("cutDurationMs"), "length is unknown"),
+            ("no locale and no derived files to read one from", without("locale"), "language is unknown"),
+        ];
+        for (what, params, needle) in cases {
+            let err = create_annotation(&mut session, &params).unwrap_err().to_string();
+            assert!(err.contains(needle), "{what}: {err}");
+        }
+        assert_eq!(snapshot(&cut), before, "a refused create must not write anything");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_span_proposed_at_the_last_frame_is_accepted() {
+        // 3_013_259 ms is a length whose last frame starts at 3_013_260 ms: a frame start is rounded and
+        // the length is truncated, so the last frame ends 1 ms past the length. The panel must still be
+        // able to annotate the span it proposes there.
+        let cut_ms = CUT_MS - 1;
+        let grid = grid();
+        let frames = grid.ms_to_frame(cut_ms);
+        let playhead = grid.frame_to_ms(frames - 1);
+        let span = default_span_ms(grid, playhead, None, cut_ms).unwrap();
+        assert_eq!(span, [grid.frame_to_ms(frames - 1), grid.frame_to_ms(frames)]);
+        assert!(span[1] > cut_ms, "the case under test: the last frame ends past the truncated length");
+
+        let (root, cut) = fixture_cut("last-frame");
+        let mut params = create_params(&cut, span[0], span[1]);
+        params["cutDurationMs"] = json!(cut_ms);
+        let mut session = Session::default();
+        let made = create_annotation(&mut session, &params).unwrap();
+        assert_eq!(made["annotation"]["span_ms"], json!(span));
+        // One frame further is really past the end, and refused.
+        params["endMs"] = json!(grid.frame_to_ms(frames + 1));
+        assert!(create_annotation(&mut session, &params).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_proposed_span_is_whole_frames_inside_the_cut_and_at_least_one_frame() {
+        let grid = grid();
+        let frames = grid.ms_to_frame(CUT_MS);
+        let last = grid.frame_to_ms(frames);
+        let one = grid.frame_to_ms(1);
+        let on_grid = |ms: i64| grid.snap_ms(ms) == ms;
+
+        // No marks: the playhead's frame, then two seconds.
+        let [start, end] = default_span_ms(grid, 600_000, None, CUT_MS).unwrap();
+        assert!(on_grid(start) && on_grid(end));
+        assert!((start - 600_000).abs() <= one);
+        assert!((end - start - 2_000).abs() <= one, "{start}..{end}");
+
+        // Marks win and are taken as given (the end is exclusive), snapped onto the grid.
+        assert_eq!(default_span_ms(grid, 0, Some([10_000, 20_000]), CUT_MS), Some([grid.snap_ms(10_000), grid.snap_ms(20_000)]));
+        // An empty or inverted mark pair still gives one frame.
+        for marks in [[20_000, 20_000], [20_000, 10_000]] {
+            let [s, e] = default_span_ms(grid, 0, Some(marks), CUT_MS).unwrap();
+            assert_eq!(grid.ms_to_frame(e) - grid.ms_to_frame(s), 1, "{marks:?}");
+        }
+        // Near the end the span is clamped to the cut; past it, to the last frame.
+        let near = default_span_ms(grid, last - 500, None, CUT_MS).unwrap();
+        assert_eq!(near[1], last);
+        assert!(near[0] < near[1]);
+        assert_eq!(default_span_ms(grid, last + 10_000, None, CUT_MS), Some([grid.frame_to_ms(frames - 1), last]));
+        // A playhead before the start of the cut starts at frame 0.
+        assert_eq!(default_span_ms(grid, -5_000, None, CUT_MS).map(|s| s[0]), Some(0));
+        // A cut shorter than one frame has no span to propose.
+        assert_eq!(default_span_ms(grid, 0, None, 0), None);
+        assert_eq!(default_span_ms(grid, 0, None, 10), None);
+
+        // Sweep: every playhead gives a valid span.
+        for playhead in (-1_000..=CUT_MS + 5_000).step_by(12_347) {
+            let [s, e] = default_span_ms(grid, playhead, None, CUT_MS).unwrap();
+            assert!(on_grid(s) && on_grid(e) && s >= 0 && s < e && e <= last, "{playhead}: {s}..{e}");
+        }
+    }
+
+    #[test]
+    fn create_refuses_a_cut_outside_the_write_root() {
+        let (root, outside) = fixture_cut("outside");
+        let allowed = root.join("allowed");
+        fs::create_dir_all(&allowed).unwrap();
+        let before = snapshot(&outside);
+        let mut session = Session { automation_write_root: Some(allowed), ..Default::default() };
+        let err = create_annotation(&mut session, &create_params(&outside, 100_000, 102_000)).unwrap_err().to_string();
+        assert!(err.contains("write refused"), "{err}");
+        assert_eq!(snapshot(&outside), before, "a refused write changes nothing");
         fs::remove_dir_all(&root).unwrap();
     }
 

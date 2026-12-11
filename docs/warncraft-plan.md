@@ -706,3 +706,43 @@ this was written against the code as read, with no compiler.
   profile_root **2/2**; at HEAD (4f394583): graphics probe **0/1**, AVI **1/1**, profile_root
   **1/1**. An unnamed `filmcraft-export --lib` target failure also appeared once in the HEAD full
   suite; that crate passed 174/174 when run alone. AVI therefore fails at the baseline too: not ours.
+
+## 31. WC18: create an annotation from scratch (2026-12-02)
+
+A reviewer can make an annotation with no machine suggestion behind it. A session that was paused
+before finishing wrote the engine half; the next one finished the panel half. The first session had
+file access and no shell, so its part was **written, not built** at the time; the build and test
+record is at the end of this section.
+
+- **W37:** `review.createAnnotation {cutDir, topic, startMs, endMs, locale?, cutDurationMs?}` makes one
+  annotation through `afif-review`'s `create`: state `draft`, no evidence links, the topic's label as
+  the description in the cut's own language only (never English by default; F5), the store's default
+  tier, one `create` history line. The topic must be a full taxonomy slug (a short hit category such as
+  `profanity` is refused: that mapping belongs to `review.makeAnnotation`, whose hit it comes from).
+  A span that ends after the cut is **refused**, not clamped; only the span the panel *proposes* is
+  clamped. The comparison is in frames, because the cut's length is truncated to a whole millisecond
+  while a frame start is rounded, so the last frame can end 1 ms past the length by the clock.
+- **W38:** the proposed span (`review::default_span_ms`, wrapped by the panel's `proposed_span`) is the
+  sequence's In to Out when **both** marks are set, else two seconds from the playhead; one mark alone
+  is ignored. Out is the last frame included: FilmCraft's own `markers.addRangeInOut` and
+  `make_subsequence` end a range at `mark_out + one frame` (read in `sequence_tools.rs`), so the span
+  does too. The result is on whole frames, inside the cut, at least one frame long.
+- **W39:** the Review panel has a topic menu and a New annotation button under Make annotation
+  (`review.newAnnotation.topic`, `review.newAnnotation`). The button is disabled until a cut is open,
+  its sequence is open and a topic is chosen. The chosen topic is kept between sessions
+  (`State.new_topic`). The new annotation is selected and the inspector scrolled to it, so the
+  reviewer retimes it with the handles or `[` / `]`. No span or tier is asked for up front.
+- **Not decided by anyone yet, found while reading:** (1) the default tier (1) comes from
+  `afif-review` and was **not compared** with Warnwatch's Studio; (2) the inspector shows a tier but
+  has **no control to change it** (`review.updateAnnotation` accepts `tier`), so a hand-made
+  annotation stays tier 1 from the UI; (3) there is no keyboard shortcut for New annotation.
+- **Verified (2026-12-11):** `review.createAnnotation` is registered in `commands.rs`; the engine
+  review tests pass (14), as do the panel tests: the `proposed_span` unit test and
+  `new_annotation_makes_a_draft_from_a_topic_on_the_playhead_or_the_marks` in `review_retime_ui.rs`
+  (the latter drives `markers.markIn` / `markers.markOut` at the playhead when given no time, then
+  checks both spans). `cargo test -p filmcraft-ui-egui --test it` is green (877 passed, 8 ignored),
+  and fmt and clippy `-D warnings` are clean for `filmcraft-engine` and `filmcraft-ui-egui`. The test
+  scrolls the Review panel before clicking New annotation because selecting an annotation scrolls its
+  inspector header into view, which can leave the button clipped. No live check on the scratch cut.
+- Scratch only: the real cut was not touched; the work copy is `~/workspace/warncraft/work` with
+  `FILMCRAFT_AUTOMATION_WRITE_ROOT` set.

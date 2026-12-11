@@ -1,5 +1,5 @@
-//! Headless UI test of the community links: Help menu commands, the header Discord button, the
-//! About dialog and the Home (Import) screen.
+//! Headless UI test of the community links: Help menu commands, the header Discord button and the
+//! About dialog. (The old Home/Import screen's link row went with WC17's Library page.)
 //!
 //! Set `FILMCRAFT_UI_SNAPSHOT_DIR=<dir>` to also render the window offscreen with wgpu and write
 //! `links-*.png` there; without it no GPU is needed.
@@ -20,7 +20,7 @@ impl Driver {
 }
 
 #[test]
-fn community_links_everywhere() {
+fn community_links_in_help_and_about() {
     let mut d = Driver::demo();
     // Help menu: every link is a command that reports the URL it opened.
     for (id, _, url) in links::ALL {
@@ -46,12 +46,10 @@ fn community_links_everywhere() {
     d.ok("ui.key", json!({"key": "Escape"}));
     d.frames(3);
     assert!(d.ids("about.").is_empty(), "Escape closes About");
-    // Home screen (Import mode): community links.
+    // WC17: Import mode is the Library page now, not the old Home screen with its link row.
     d.ok("engine.execute", json!({"command": "mode.import", "params": {}}));
     d.frames(3);
-    let home = d.ids("import.link.");
-    for id in ["import.link.discord", "import.link.website", "import.link.appPage", "import.link.github"] {
-        assert!(home.iter().any(|a| a == id), "{id} in {home:?}");
-    }
-    d.snapshot("home");
+    assert!(d.has("library.change"), "Import mode shows the Library page");
+    assert!(d.ids("import.link.").is_empty(), "the old Home link row is gone");
+    d.snapshot("library");
 }

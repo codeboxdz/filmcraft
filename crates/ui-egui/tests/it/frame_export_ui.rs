@@ -1,3 +1,4 @@
+use super::support::mark_cut_loaded;
 use super::support::step_repaint as step;
 use egui_kittest::Harness;
 use filmcraft_engine::Session;
@@ -263,6 +264,8 @@ fn exported_frame_timecode_matches_each_monitor_and_stays_captured() {
 fn clicking_outside_dismisses_without_export_and_dropdowns_stay_open() {
     for monitor in ["source", "program"] {
         let mut h = harness();
+        // WC17: the Export tab is greyed until a cut is loaded; this test is about the dialog.
+        mark_cut_loaded(h.state_mut());
         let count = h.state().session.project.items.len();
         click(&mut h, &format!("{monitor}.transport.exportFrame"));
         click(&mut h, "exportFrame.format");

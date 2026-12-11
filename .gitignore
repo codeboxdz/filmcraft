@@ -1,5 +1,7 @@
 *~
 plan/
+# Warncraft's writable copy of the review library (owner data, never committed).
+/work/
 /target
 /crates/*/target/
 /dist

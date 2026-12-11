@@ -293,10 +293,10 @@ fn reveal_in_finder_opens_an_imported_clip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A project saved for the first time is listed at the top of Home's Recent list and of File ▸
-/// Open Recent, both of which reopen it; Clear Recent Files empties the list (#1461).
+/// A project saved for the first time is listed at the top of File ▸ Open Recent, which reopens
+/// it; Clear Recent Files empties the list (#1461). (Home's Recent list went with WC17's Library.)
 #[test]
-fn saved_projects_are_listed_in_home_and_open_recent() {
+fn saved_projects_are_listed_in_open_recent() {
     let dir = std::env::temp_dir().join(format!("fc-ui-recent-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let a = dir.join("first cut.fcproj").to_string_lossy().to_string();
@@ -314,14 +314,7 @@ fn saved_projects_are_listed_in_home_and_open_recent() {
     d.menu("file.openRecent.1");
     assert_eq!(d.app().session.path.as_deref(), Some(a.as_str()));
     assert_eq!(d.app().session.prefs.general.recent_projects, [a.clone(), b.clone()]);
-    // Home lists them too, newest first, and a click opens one
-    d.click("header.home");
-    let rows = d.ok("ui.elements", json!({"prefix": "import.recent."}));
-    let rows: Vec<&str> = rows.as_array().unwrap().iter().map(|e| e["label"].as_str().unwrap()).collect();
-    assert_eq!(rows, ["first cut.fcproj", "second cut.fcproj"]);
-    d.click("import.recent.1");
-    assert_eq!(d.app().session.path.as_deref(), Some(b.as_str()));
-    // Clear Recent Files empties both lists
+    // Clear Recent Files empties the list
     d.menu("file.clearRecent");
     assert!(d.app().session.prefs.general.recent_projects.is_empty());
     let menus = d.ok("ui.menu.list", json!({}));

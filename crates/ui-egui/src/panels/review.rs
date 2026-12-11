@@ -11,7 +11,7 @@ use afif_library::{CutDetail, DerivedState, Event, HitGroup, load_cut_detail};
 use afif_model::annotations::Annotation;
 use afif_review::overlap::{Span, clusters};
 use egui::{Align2, Color32, Rect, Sense, vec2};
-use filmcraft_time::FrameRate;
+use filmcraft_time::{FrameRate, Tick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -95,6 +95,9 @@ pub struct State {
     /// Show every taxonomy topic as a lane, not just the ones with annotations.
     #[serde(default)]
     pub show_all_lanes: bool,
+    /// The topic (a full taxonomy slug) that New annotation uses. Kept between sessions, so a
+    /// reviewer who marks one kind of moment many times picks it once.
+    pub new_topic: String,
     #[serde(skip)]
     pub lane_scroll: f32,
     #[serde(skip)]
@@ -522,6 +525,7 @@ fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
         tab_bar(app, ui, state, &detail);
         let rows = rows(&detail, state.tab);
         make_button(app, ui, state, &rows);
+        new_annotation(app, ui, state);
         list(app, ui, state, &rows);
         annotation_list(app, ui, state);
         inspector(app, ui, state);
@@ -570,6 +574,86 @@ fn make_button(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State, row
             }
         }
     });
+}
+
+/// The span a new annotation starts with. With both an In and an Out mark it is the marked range:
+/// Out is the last frame included, as everywhere in FilmCraft, so the span ends one frame after it.
+/// Otherwise it runs two seconds from the playhead. One mark alone is not a range and is ignored.
+/// The engine's `default_span_ms` clamps it to the cut, on whole frames and at least one frame long.
+/// `None` when the sequence has no valid frame rate or no frames.
+pub(crate) fn proposed_span(rate: FrameRate, playhead: Tick, mark_in: Option<Tick>, mark_out: Option<Tick>, duration_ms: i64) -> Option<[i64; 2]> {
+    let fps = afif_time::Fps::new(u32::try_from(rate.num).ok()?, u32::try_from(rate.den).ok()?)?;
+    let at = |t: Tick| fps.frame_to_ms(rate.frame_at(t));
+    let marks = match (mark_in, mark_out) {
+        (Some(i), Some(o)) => Some([at(i), fps.frame_to_ms(rate.frame_at(o).saturating_add(1))]),
+        _ => None,
+    };
+    filmcraft_engine::review::default_span_ms(fps, at(playhead), marks, duration_ms)
+}
+
+/// Make an annotation with no suggestion behind it: pick a topic, press New annotation. The span is
+/// proposed ([`proposed_span`]) and then retimed with the handles or `[` / `]`; tier, text and state
+/// are the store's defaults, which the inspector edits.
+fn new_annotation(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
+    ui.horizontal_wrapped(|ui| {
+        let open = state.detail.is_some() && app.session.active_sequence().is_some();
+        let topic_label = if state.new_topic.is_empty() { tl!("Topic").to_string() } else { lane_label(&state.new_topic) };
+        let mut chosen: Option<String> = None;
+        let menu = ui.menu_button(topic_label, |ui| {
+            for topic in afif_taxonomy::topics() {
+                if ui.button(topic.label_en).clicked() {
+                    chosen = Some(topic.slug.to_string());
+                    ui.close();
+                }
+            }
+        });
+        app.auto.add_response("review.newAnnotation.topic", &menu.response, tl!("Topic of the new annotation"));
+        if let Some(slug) = chosen {
+            state.new_topic = slug;
+        }
+        let label = tl!("New annotation");
+        let button = ui.add_enabled(open && afif_taxonomy::exists(&state.new_topic), egui::Button::new(label));
+        app.auto.add_response("review.newAnnotation", &button, label);
+        if button.clicked() {
+            create_annotation(app, state);
+        }
+    });
+}
+
+/// One `review.createAnnotation`: the chosen topic on the proposed span. The new annotation is
+/// selected so the inspector shows it, ready for its handles or its text.
+fn create_annotation(app: &mut FilmcraftApp, state: &mut State) {
+    let rate = app.session.sequence_rate();
+    let playhead = app.session.playhead();
+    let Some(seq) = app.session.active_sequence() else {
+        state.message = tl!("Open the cut's video first: a new annotation needs a sequence to place it on.").to_string();
+        return;
+    };
+    // The same length the engine checks the span against (truncated to a whole millisecond).
+    let secs = seq.duration().seconds();
+    let duration_ms = if secs.is_finite() && secs > 0.0 { (secs * 1000.0) as i64 } else { 0 };
+    let (mark_in, mark_out) = (seq.mark_in, seq.mark_out);
+    let Some([start_ms, end_ms]) = proposed_span(rate, playhead, mark_in, mark_out, duration_ms) else {
+        state.message = tl!("The sequence has no frames to annotate.").to_string();
+        return;
+    };
+    let mut params = json!({"cutDir": state.cut_path.trim(), "topic": state.new_topic, "startMs": start_ms, "endMs": end_ms});
+    if let Some(language) = state.detail.as_ref().and_then(|d| d.summary.language.clone()) {
+        params["locale"] = json!(language);
+    }
+    match app.session.execute("review.createAnnotation", params) {
+        Ok(v) => {
+            refresh_annotations(app, state);
+            match v["annotation"]["id"].as_str() {
+                Some(id) => {
+                    select_annotation(state, id);
+                    state.message = tlf!("Annotation {id} created.", id = id).to_string();
+                }
+                None => state.message = tl!("Annotation created.").to_string(),
+            }
+        }
+        Err(e) => state.message = e.to_string(),
+    }
 }
 
 /// Does this annotation's hit evidence come from a segment / timing-untrusted machine span? Those
@@ -1057,7 +1141,7 @@ fn nice(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{frame_for_ms, nice, scenes, span_text, tier_color};
+    use super::{frame_for_ms, nice, proposed_span, scenes, span_text, tier_color};
     use egui::Color32;
     use filmcraft_time::{FrameRate, Tick};
 
@@ -1093,6 +1177,29 @@ mod tests {
             assert_eq!(rate.frame_at(Tick(ms * 254_016_000)), frame - 1);
         }
     }
+    #[test]
+    fn the_proposed_span_follows_both_marks_with_the_out_frame_included() {
+        let rate = FrameRate::FPS_23_976;
+        let fps = afif_time::Fps::new(24_000, 1_001).expect("24000/1001");
+        let tick = |frame: i64| rate.tick_of(frame);
+        let cut_ms = 3_013_260;
+        // In frame 240, Out frame 263: 24 frames, the Out frame included.
+        assert_eq!(proposed_span(rate, tick(0), Some(tick(240)), Some(tick(263)), cut_ms), Some([fps.frame_to_ms(240), fps.frame_to_ms(264)]));
+        // One mark alone is not a range: two seconds from the playhead.
+        for (mark_in, mark_out) in [(Some(tick(240)), None), (None, Some(tick(263)))] {
+            let [start, end] = proposed_span(rate, tick(480), mark_in, mark_out, cut_ms).expect("a span");
+            assert_eq!(start, fps.frame_to_ms(480));
+            assert!((end - start - 2_000).abs() <= fps.frame_to_ms(1), "{start}..{end}");
+        }
+        // Marks past the end of the cut are clamped to its last frame.
+        let last = fps.frame_to_ms(fps.ms_to_frame(cut_ms));
+        let [start, end] = proposed_span(rate, tick(0), Some(tick(72_000)), Some(tick(90_000)), cut_ms).expect("a span");
+        assert_eq!(end, last);
+        assert!(start < end);
+        // A sequence with no frames has nothing to propose.
+        assert_eq!(proposed_span(rate, tick(0), None, None, 0), None);
+    }
+
     #[test]
     fn scenes_cluster_overlapping_annotations_from_a_real_fixture() {
         let text = include_str!("../../../../fixtures/review-fr-s01e04/review/annotations.json");
