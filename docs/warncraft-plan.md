@@ -886,5 +886,33 @@ The three undecided points from §31, resolved against Warnwatch's Studio:
   and pressing Cmd+Shift+N at frame 1000 created a selected draft `violence.fighting` tier 2,
   span `[41708, 43710]` ms, French description — the button's exact result by keyboard.
 
+## 36. Local CI green: profile_root ENOTDIR, ffmpeg vendor_id, wasm target (2026-12-11)
+
+`cargo xtask ci` now passes end to end on this machine (fmt, workspace clippy, workspace tests
+and doctests, layers, assets, wasm). Three environment-specific blockers, none of them Warncraft
+features, kept it red:
+
+- **`profile_root` overlap test (§29 baseline):** with a real filmcraft installed at
+  `/usr/bin/filmcraft`, `canonical_future` met `ENOTDIR` (not `NotFound`) walking ancestors of
+  `/usr/bin/filmcraft/profile` and errored before the overlap fence ran, so the refusal lost its
+  "must not overlap" wording. Fixed in the code, not the test: `ENOTDIR` now counts as a missing
+  component, so the resolved path reaches the fence and refuses properly. A profile nested under
+  any plain file gets the fence's answer (or a clear create failure later) instead of a raw OS
+  error from the boundary inspection.
+- **ffmpeg 9.1 `vendor_id`:** the High-10 export test decodes with `-v warning` and asserted
+  empty stderr; ffmpeg 9.1 adds an informational `Discarding stream metadata 'vendor_id'…` line
+  for MOV re-encodes. The test now filters exactly that line and still fails on any other
+  warning. (The other four empty-stderr sites use `-v error` and were unaffected.)
+- **wasm:** installed the `wasm32-unknown-unknown` target (`rustup target add`); `cargo xtask
+  wasm` type-checks 36 crates green. This is a machine setup step, not a repo change — a fresh
+  clone still needs it before `cargo xtask ci`.
+
+Verified: `cargo xtask ci` exit 0 — fmt clean, workspace clippy `-D warnings`, all workspace
+tests and doctests pass (including the previously failing `profile_root` 16/16 and
+`h264_high10_and_all_intra_export`), `layers: ok`, `assets: ok (78 assets attributed)`,
+`wasm: ok (36 crates)`. One run: nextest is not installed here, so the fallback `cargo test`
+path ran, as the log notes.
+
+
 
 

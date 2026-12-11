@@ -59,7 +59,10 @@ fn canonical_future(path: &Path) -> Result<PathBuf, String> {
     loop {
         match std::fs::symlink_metadata(parent) {
             Ok(_) => break,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound || error.kind() == std::io::ErrorKind::NotADirectory => {
+                // NotADirectory: an ancestor exists as a plain file (an installed binary, say), so
+                // this component cannot exist either; treat it as missing and let the overlap
+                // fence judge the resolved path instead of failing on the inspection itself.
                 missing.push(parent.file_name().ok_or("the profile root has no existing ancestor")?.to_os_string());
                 parent = parent.parent().ok_or("the profile root has no existing ancestor")?;
             }

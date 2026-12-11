@@ -1239,7 +1239,12 @@ fn h264_high10_and_all_intra_export() {
             .args(["-v", "warning", "-i", &path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-"])
             .output()
             .unwrap();
-        assert!(out.status.success() && out.stderr.is_empty(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
+        // ffmpeg 9.1 also notes, at warning level, that the MOV's vendor_id stream metadata is
+        // discarded on re-encode; that line is informational, every other warning still fails.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let unexpected: Vec<&str> = stderr.lines().filter(|line| !line.contains("Discarding stream metadata 'vendor_id'")).collect();
+        assert!(unexpected.is_empty(), "{path}: {}", unexpected.join("\n"));
         // 50 % grey renders as RGBA 127 or 128: Y = 64 + 876 * 127/255 = 500 .. 64 + 876 * 128/255 = 504
         let y0 = u16::from_le_bytes([out.stdout[2 * (90 * 320 + 160)], out.stdout[2 * (90 * 320 + 160) + 1]]);
         assert!((499..=505).contains(&y0), "{path}: Y {y0}");
