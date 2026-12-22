@@ -913,6 +913,40 @@ tests and doctests pass (including the previously failing `profile_root` 16/16 a
 `wasm: ok (36 crates)`. One run: nextest is not installed here, so the fallback `cargo test`
 path ran, as the log notes.
 
+## 37. B2 closed: what removed `review/` on 2026-11-28 (2026-12-22)
+
+The lost `review/` folder (backlog B2) investigated end to end. **Verdict: a manual copy/move
+slip that evening, not code.** The owner confirms moving/copying the cut around 20:15 that night;
+no code path in warncraft, afif, the test-vision scripts, or Warnwatch can delete a cut's
+`review/`.
+
+Evidence:
+
+- **Timeline corrected.** The original note tied the deletion to 20:17:57. That second is the
+  *end of the pipeline run* (`status.json`: `audio.rebuild` 19:17:56Z–19:17:57Z = 20:17:56–20:17:57
+  local; `pipeline.log`, `audio/derived/*` last writes match). The cut dir's mtime is that same
+  second, so the deletion did **not** happen then — unlinking `review/` would have restamped it.
+  The loss window is ~20:18–20:20, immediately after the run, and the only entry removed was the
+  pre-existing `review/`; `audio/`, `frames/`, `vision/`, `runs/` kept their run-time mtimes.
+  A whole-cut programmatic rewrite would have restamped several entries.
+- **The previously unread code, read:** `manifest.py` (only `invalidate()` unlinks one manifest
+  file; `write_atomic` renames), `ids.py` (atomic save only), `locate.py`, `siglip_candidates.py`,
+  `siglip_filter.py` — no directory removal anywhere. In Warnwatch's Rust, the only production
+  recursive delete outside tests is `jobs.rs:301` in `video_add`: it removes a folder it created
+  seconds earlier after a failed copy/link, guarded by `if dir.exists() { return Err }` first —
+  it cannot reach an existing cut's `review/`. Warnwatch's job runner (`job_run`) only spawns
+  `pipeline.py` and emits events. `afif-library` is read-only by design ("This crate never writes
+  anything"). `edit_cli.py`'s `rmtree`s target its own run/output/staging dirs. Inside this repo,
+  the review writes all go through `afif-review`'s atomic store behind the write-root guard.
+- **Negative evidence:** no bash-history commands, journal lines, or Trash entries from that
+  window (the Nov 29 restore commands *are* in history — `cp -a` from
+  `afif/scratch/s01e04-control/.../review`, verified identical, backup taken, then `chmod -R a-w`).
+  The restored folder's own birth time (2026-11-29 14:12:51) matches that restore exactly.
+- **Conclusion:** the folder was lost to a manual move/copy operation around 20:15–20:20 on
+  2026-11-28 (owner-confirmed). The `FILMCRAFT_AUTOMATION_WRITE_ROOT` guard added afterwards was
+  never implicated and stays as defence in depth. B2 is closed; `docs/backlog.md` updated to match.
+
+
 
 
 
