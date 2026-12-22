@@ -580,6 +580,47 @@ fn patch_preset_export_and_apply_round_trip() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// External clip edit: Export clip range through the panel button writes a video job, and its
+/// result (here the exported range itself, as an external edit would return) applies onto a new
+/// track with the Audio box offered.
+#[test]
+fn clip_export_and_apply_round_trip() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    click_in_review_panel(&mut d, "review.patch.full");
+    d.exec("playhead.set", serde_json::json!({"frame": 24}));
+    d.exec("markers.markIn", serde_json::json!({}));
+    d.exec("playhead.set", serde_json::json!({"frame": 72}));
+    d.exec("markers.markOut", serde_json::json!({}));
+    d.frames(2);
+    click_in_review_panel(&mut d, "review.clip.export");
+
+    let patches = cut.join("review/patches");
+    let jobs: Vec<PathBuf> = std::fs::read_dir(&patches).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    assert_eq!(jobs.len(), 1, "one clip job was exported: {jobs:?}");
+    let job_dir = &jobs[0];
+    for name in ["range.mp4", "frame.png", "mask.png", "patch.json"] {
+        assert!(job_dir.join(name).is_file(), "{name} was written");
+    }
+    let sidecar: Value = serde_json::from_slice(&std::fs::read(job_dir.join("patch.json")).unwrap()).unwrap();
+    assert_eq!(sidecar["kind"], "clip");
+    let job_id = sidecar["job"].as_str().unwrap().to_string();
+    assert!(d.has(&format!("review.patch.row.{job_id}")), "the job is listed in the panel");
+    assert!(d.has(&format!("review.patch.audio.{job_id}")), "clip jobs offer the Audio box");
+
+    let applied =
+        d.exec("review.patchApply", serde_json::json!({"cutDir": cut.to_string_lossy(), "job": job_id, "path": job_dir.join("range.mp4").to_string_lossy()}));
+    assert_eq!(applied["kind"], "clip");
+    assert_eq!(applied["shorter"], false);
+    let mark_in = d.harness.state().session.active_sequence().unwrap().mark_in.unwrap();
+    let seq = d.harness.state().session.active_sequence().unwrap();
+    let top = seq.video_tracks.last().unwrap();
+    assert_eq!(top.items.len(), 1, "the edited clip sits alone on the top track");
+    assert_eq!(top.items[0].range().start, mark_in, "it starts at the marked range");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// Step 6: toggling Apply stores the engine plan on the session and lists its rows; toggling
 /// again clears it. The cut's file is crafted so the default profile mutes one annotation,
 /// skips another, and leaves a third (below its rule's severity) alone.

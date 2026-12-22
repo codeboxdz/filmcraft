@@ -4370,9 +4370,18 @@ fn build() -> Vec<CommandSpec> {
         "Apply patch result",
         [],
         None,
-        r#"{"cutDir":path,"job":str?,"path":str,"rect":{"x":int,"y":int,"w":int,"h":int}?,"startTick":int?,"endTick":int?}"#,
+        r#"{"cutDir":path,"job":str?,"path":str,"audio":bool?,"rect":{"x":int,"y":int,"w":int,"h":int}?,"startTick":int?,"endTick":int?}"#,
         always,
         crate::review::patch::apply_patch
+    ));
+    v.push(cmd!(
+        "review.clipExport",
+        "Export clip range",
+        [],
+        None,
+        r#"{"cutDir":path,"rect":{"x":int,"y":int,"w":int,"h":int},"startTick":int,"endTick":int}"#,
+        always,
+        crate::review::patch::export_clip
     ));
     v.push(query!("review.profile", "Player profile", "{}", crate::review::apply::profile_query));
     v.push(cmd!(

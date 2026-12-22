@@ -946,6 +946,41 @@ Evidence:
   2026-11-28 (owner-confirmed). The `FILMCRAFT_AUTOMATION_WRITE_ROOT` guard added afterwards was
   never implicated and stays as defence in depth. B2 is closed; `docs/backlog.md` updated to match.
 
+## 38. External clip edits: export a range, edit anywhere, place it back (2026-12-22)
+
+Stage 1 of the general external-edit workflow (owner decisions: high-quality H.264 intermediate,
+returned audio off by default with a per-import toggle, span = selected annotation → In/Out marks
+→ playhead, one jobs list in the Patches section):
+
+- **W24 (clip jobs):** `review.clipExport` renders the span through the normal export path
+  (H.264, CRF 8, with audio) to `<cut>/review/patches/<job>/range.mp4`, plus the span-start
+  `frame.png`/`mask.png` a still job carries. The sidecar gains `"kind": "clip"` (still jobs keep
+  `"kind": "patch"`; pre-kind sidecars read as patch). Span and rectangle rules are the still
+  flow's, shared through one `job_setup`/`start_frame_and_mask` pair.
+- **W25 (apply):** `review.patchApply` now also accepts `audio` (default false; a non-boolean is
+  refused). With it on, the result's audio lands on a new audio track via `audioTrack: "new"`
+  and the answer names both clips. A result longer than the span is trimmed to it by the placement
+  duration; a shorter one is reported (`shorter: true`, and a still counts as one frame, not the
+  import default duration) and holds its last frame. Full-frame results still need no transform;
+  crop-sized results still fit the rectangle.
+- **Panel:** *Export clip range* sits beside *Export patch frame*; job rows show their kind
+  (`patch …` / `clip …`) and clip jobs carry an **Audio** checkbox feeding the apply. The
+  command-driven path (export, edit externally with anything, apply with any path) works headless.
+- **Verified:** 3 new engine tests (clip export files/sidecar/listing; video+audio apply onto new
+  tracks at the span; shorter-than-span reporting and the audio-type refusal) and 1 panel test
+  (clip export button → job files → apply onto the top track, Audio box offered). Engine lib 1005
+  passed, ui-egui integration 883 passed / 8 ignored, ui lib 415 passed, clippy `-D warnings` and
+  fmt clean.
+- **Live check (2026-12-22)** on a throwaway reflink copy (deleted after; `work/` untouched at 5
+  annotations): `review.clipExport` for frames 24–72 wrote a 48-frame 1440×720 H.264 `range.mp4`
+  (kind clip in the sidecar, span 1001–3003 ms); an ffmpeg `gblur` pass stood in for the external
+  edit; `review.patchApply` with `audio: true` placed it full-frame on a new track with its audio
+  clip (`shorter: false`), Properties showed `edited.mp4`, and the blurred logo composited over
+  the span. (The panel button itself is covered by the integration test; the live window kept
+  snapping small, so the export was driven by command.) Stage 2 — driving `edit_cli.py` from
+  Warncraft — stays parked.
+
+
 
 
 

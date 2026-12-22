@@ -110,6 +110,9 @@ pub struct State {
     /// and apply. Never persisted.
     #[serde(skip)]
     pub patch_jobs: Vec<Value>,
+    /// Whether importing a clip result also brings its audio back (off by default). Never persisted.
+    #[serde(skip)]
+    pub patch_audio: bool,
     /// The last `review.applyPlan` result for the open cut (Step 6). Never persisted.
     #[serde(skip)]
     pub apply_plan: Option<Value>,
@@ -752,6 +755,25 @@ fn patch_span(app: &FilmcraftApp, state: &State) -> Option<(Tick, Tick, String)>
     Some((rate.tick_of(frames(start_ms)), rate.tick_of(frames(end_ms)), from.to_string()))
 }
 
+fn run_export(app: &mut FilmcraftApp, state: &mut State, seq_size: Option<(u32, u32)>, span: Option<(Tick, Tick, String)>, command: &str, wording: &str) {
+    let (Some((fw, fh)), Some(rect), Some((start, end, _))) = (seq_size, state.patch_rect, span) else { return };
+    let (fw, fh) = (i64::from(fw), i64::from(fh));
+    let x = ((rect[0] * fw as f64).round() as i64).clamp(0, (fw - 1).max(0));
+    let y = ((rect[1] * fh as f64).round() as i64).clamp(0, (fh - 1).max(0));
+    let w = (((rect[2] * fw as f64).round() as i64).max(1)).min(fw - x);
+    let h = (((rect[3] * fh as f64).round() as i64).max(1)).min(fh - y);
+    match app
+        .session
+        .execute(command, json!({"cutDir": state.cut_path.trim(), "rect": {"x": x, "y": y, "w": w, "h": h}, "startTick": start.0, "endTick": end.0}))
+    {
+        Ok(v) => {
+            state.message = tlf!("{wording} exported to {dir}.", wording = wording, dir = v["dir"].as_str().unwrap_or_default()).to_string();
+            refresh_patches(app, state);
+        }
+        Err(e) => state.message = e.to_string(),
+    }
+}
+
 /// The Patches section: rectangle, span, export, and the cut's patch jobs with their results'
 /// import. Every action is a `review.patch*` command except the result file picker.
 fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
@@ -818,40 +840,41 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
             }
         });
         let can_export = state.detail.is_some() && seq_size.is_some() && state.patch_rect.is_some() && span.is_some();
-        let export = ui.add_enabled(can_export, egui::Button::new(tl!("Export patch frame")));
-        app.auto.add_response("review.patch.export", &export, tl!("Export patch frame and mask"));
-        if export.clicked()
-            && let (Some((fw, fh)), Some(rect), Some((start, end, _))) = (seq_size, state.patch_rect, span)
-        {
-            let (fw, fh) = (i64::from(fw), i64::from(fh));
-            let x = ((rect[0] * fw as f64).round() as i64).clamp(0, (fw - 1).max(0));
-            let y = ((rect[1] * fh as f64).round() as i64).clamp(0, (fh - 1).max(0));
-            let w = (((rect[2] * fw as f64).round() as i64).max(1)).min(fw - x);
-            let h = (((rect[3] * fh as f64).round() as i64).max(1)).min(fh - y);
-            let cut = state.cut_path.trim().to_string();
-            match app
-                .session
-                .execute("review.patchExport", json!({"cutDir": cut, "rect": {"x": x, "y": y, "w": w, "h": h}, "startTick": start.0, "endTick": end.0}))
-            {
-                Ok(v) => {
-                    state.message = tlf!("Patch exported to {dir}.", dir = v["dir"].as_str().unwrap_or_default()).to_string();
-                    refresh_patches(app, state);
-                }
-                Err(e) => state.message = e.to_string(),
+        ui.horizontal_wrapped(|ui| {
+            let export = ui.add_enabled(can_export, egui::Button::new(tl!("Export patch frame")));
+            app.auto.add_response("review.patch.export", &export, tl!("Export patch frame and mask"));
+            if export.clicked() {
+                run_export(app, state, seq_size, span.clone(), "review.patchExport", tl!("Patch"));
             }
-        }
+            let clip = ui.add_enabled(can_export, egui::Button::new(tl!("Export clip range")));
+            app.auto.add_response("review.clip.export", &clip, tl!("Export the span as a clip for an external edit"));
+            if clip.clicked() {
+                run_export(app, state, seq_size, span.clone(), "review.clipExport", tl!("Clip"));
+            }
+        });
         let jobs = state.patch_jobs.clone();
         for job in &jobs {
             let Some(id) = job["job"].as_str() else { continue };
             let rect = &job["rect"];
             let secs = |key: &str| job[key].as_i64().unwrap_or(0) as f64 / filmcraft_time::TICKS_PER_SECOND as f64;
-            let text =
-                format!("{id} · {:.1}–{:.1}s · {}×{}", secs("startTick"), secs("endTick"), rect["w"].as_i64().unwrap_or(0), rect["h"].as_i64().unwrap_or(0),);
+            let kind = job["kind"].as_str().unwrap_or("patch");
+            let text = format!(
+                "{kind} {id} · {:.1}–{:.1}s · {}×{}",
+                secs("startTick"),
+                secs("endTick"),
+                rect["w"].as_i64().unwrap_or(0),
+                rect["h"].as_i64().unwrap_or(0),
+            );
             ui.horizontal(|ui| {
                 let r = ui.label(&text);
                 app.auto.add_response(&format!("review.patch.row.{id}"), &r, tl!("Patch job"));
+                if kind == "clip" {
+                    let c = ui.checkbox(&mut state.patch_audio, tl!("Audio"));
+                    app.auto.add_response(&format!("review.patch.audio.{id}"), &c, tl!("Bring the result's audio back on a new track"));
+                }
                 let cut = state.cut_path.trim().to_string();
                 let job_id = id.to_string();
+                let audio = state.patch_audio;
                 let b = ui.button(tl!("Import result…"));
                 app.auto.add_response(&format!("review.patch.apply.{id}"), &b, tl!("Import patch result"));
                 if b.clicked() {
@@ -860,7 +883,7 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
                         move |app, paths| {
                             let Some(path) = paths.into_iter().next() else { return };
                             let mut state = std::mem::take(&mut app.ui.review_panel);
-                            match app.session.execute("review.patchApply", json!({"cutDir": cut, "job": job_id, "path": path})) {
+                            match app.session.execute("review.patchApply", json!({"cutDir": cut, "job": job_id, "path": path, "audio": audio})) {
                                 Ok(_) => {
                                     state.message = tl!("Patch result placed over the main track.").to_string();
                                     refresh_patches(app, &mut state);

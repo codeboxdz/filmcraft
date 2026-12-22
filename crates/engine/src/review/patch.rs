@@ -1,13 +1,15 @@
-//! Patch jobs (Step 5): a Program frame plus a rectangle mask, out and back.
+//! Patch and external-edit jobs (Steps 5–6): a Program frame or clip range, out and back.
 //!
 //! The reviewer marks a span, draws a rectangle on the Program monitor, and exports that frame at
 //! the span's start with the rectangle as a white-on-black mask, into
-//! `<cut>/review/patches/<job>/` (`frame.png`, `mask.png`, `patch.json`). An external inpainting
-//! tool (ComfyUI or hand work) returns a result file; `review.patchApply` imports it into the
-//! Project and places it on a new video track over the main track for the job's span. A result
-//! exactly the rectangle's size is positioned and scaled onto the rectangle; a full-frame result
-//! needs no transform; anything else is fitted inside the rectangle. The export is a file
-//! round-trip only: no tool is contacted, and a job whose result never arrives is just files.
+//! `<cut>/review/patches/<job>/` (`frame.png`, `mask.png`, `patch.json`). A clip job instead
+//! exports the whole span as a high-quality H.264 `range.mp4` (plus `frame.png`/`mask.png` at the
+//! span start, for tools that want them). An external tool returns a result file; `review.patchApply`
+//! imports it into the Project and places it on a new video track over the main track for the job's
+//! span — with its audio on a new audio track when asked. A result exactly the rectangle's size is
+//! positioned and scaled onto the rectangle; a full-frame result needs no transform; anything else
+//! is fitted inside the rectangle. The export is a file round-trip only: no tool is contacted, and
+//! a job whose result never arrives is just files.
 
 use std::path::{Path, PathBuf};
 
@@ -18,11 +20,12 @@ use crate::commands::bad;
 use crate::review::{cut_dir, now_ms, sequence_fps, write_dir};
 use crate::{Result, Session};
 
-/// One exported patch job, as written to and read back from its `patch.json` sidecar.
+/// One exported patch or clip job, as written to and read back from its `patch.json` sidecar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Job {
     id: String,
     dir: PathBuf,
+    kind: String,
     start: Tick,
     end: Tick,
     frame_w: u32,
@@ -45,6 +48,8 @@ fn parse_job(job: &Value, dir: &Path) -> Result<Job> {
     Ok(Job {
         id: job["job"].as_str().unwrap_or_default().to_string(),
         dir: dir.to_path_buf(),
+        // Sidecars written before clip jobs existed name no kind: they are still patches.
+        kind: job.get("kind").and_then(Value::as_str).unwrap_or("patch").to_string(),
         start: Tick(num("startTick")?),
         end: Tick(num("endTick")?),
         frame_w: u32::try_from(num("frameWidth")?).map_err(|_| bad_job("frameWidth"))?,
@@ -84,46 +89,80 @@ fn tick_param(p: &Value, key: &str, cmd: &str) -> Result<Tick> {
     p.get(key).and_then(Value::as_i64).map(Tick).ok_or_else(|| bad(cmd, format!("need {key} in ticks")))
 }
 
-/// Export the Program frame at `startTick` with the `rect` mask, for `endTick`'s span.
-pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
-    const CMD: &str = "review.patchExport";
+/// Everything both exports need before rendering: the cut, sequence, rectangle, snapped span.
+struct JobSetup {
+    cut: PathBuf,
+    seq_id: filmcraft_project::ItemId,
+    rect: (i64, i64, i64, i64),
+    rate: filmcraft_time::FrameRate,
+    start: Tick,
+    end: Tick,
+}
+
+fn job_setup(s: &Session, p: &Value, cmd: &str) -> Result<JobSetup> {
     let cut = write_dir(s, p)?;
     let Some(seq_id) = s.state.active_sequence else {
-        return Err(bad(CMD, "open the cut's sequence first: a patch exports a Program frame"));
+        return Err(bad(cmd, "open the cut's sequence first: a patch exports a Program frame"));
     };
-    let seq = s.project.sequence(seq_id).ok_or_else(|| bad(CMD, "the active sequence is unavailable"))?;
+    let seq = s.project.sequence(seq_id).ok_or_else(|| bad(cmd, "the active sequence is unavailable"))?;
     let (frame_w, frame_h) = (i64::from(seq.settings.width), i64::from(seq.settings.height));
     if frame_w < 1 || frame_h < 1 {
-        return Err(bad(CMD, "the sequence has no frame size"));
+        return Err(bad(cmd, "the sequence has no frame size"));
     }
-    let rect = rect_param(p, CMD, frame_w, frame_h)?;
+    let rect = rect_param(p, cmd, frame_w, frame_h)?;
     let rate = seq.settings.frame_rate;
-    let start = rate.snap_nearest(tick_param(p, "startTick", CMD)?);
-    let end = rate.snap_nearest(tick_param(p, "endTick", CMD)?);
+    let start = rate.snap_nearest(tick_param(p, "startTick", cmd)?);
+    let end = rate.snap_nearest(tick_param(p, "endTick", cmd)?);
     if start < Tick::ZERO || end <= start {
-        return Err(bad(CMD, "endTick must be after startTick"));
+        return Err(bad(cmd, "endTick must be after startTick"));
     }
     if end > seq.duration() {
-        return Err(bad(CMD, "the patch span ends after the sequence"));
+        return Err(bad(cmd, "the patch span ends after the sequence"));
     }
+    Ok(JobSetup { cut, seq_id, rect, rate, start, end })
+}
+
+fn new_job_dir(s: &Session, cut: &Path) -> Result<(String, PathBuf, i64)> {
+    let now = now_ms();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let job_id = format!("patch_{now}_{nanos:x}");
+    let dir = patches_dir(cut).join(&job_id);
+    if !s.services.export_in_memory() {
+        std::fs::create_dir_all(&dir).map_err(|e| crate::EngineError::Other(format!("{}: {e}", dir.display())))?;
+    }
+    Ok((job_id, dir, now))
+}
+
+fn write_job_file(s: &Session, dir: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    let path = dir.join(name).to_string_lossy().into_owned();
+    s.services.write_file(&path, bytes).map_err(|e| crate::EngineError::Other(format!("{path}: {e}")))?;
+    Ok(path)
+}
+
+/// Render the span-start frame and its rectangle mask (the still a clip job also carries).
+fn start_frame_and_mask(s: &Session, setup: &JobSetup, cmd: &str) -> Result<(filmcraft_render::Image, filmcraft_render::Image)> {
     let provider = s.media.full_res_provider(s.project.clone(), s.services.clone());
     let _ = filmcraft_media::pending::take();
     let opts = filmcraft_render::RenderOptions { scale: 1.0, captions: true, ..Default::default() };
-    let img = filmcraft_render::render_sequence(&s.project, seq_id, start, opts, &provider);
+    let img = filmcraft_render::render_sequence(&s.project, setup.seq_id, setup.start, opts, &provider);
     if filmcraft_media::pending::take() {
         return Err(crate::EngineError::Other("the frame is still loading; export it again in a moment".into()));
     }
     let (w, h) = (img.w, img.h);
+    let (frame_w, frame_h) = (
+        s.project.sequence(setup.seq_id).map_or(0, |q| i64::from(q.settings.width)),
+        s.project.sequence(setup.seq_id).map_or(0, |q| i64::from(q.settings.height)),
+    );
     if w < 1 || h < 1 || i64::try_from(w).unwrap_or(i64::MAX) > frame_w || i64::try_from(h).unwrap_or(i64::MAX) > frame_h {
-        return Err(bad(CMD, "the rendered frame does not match the sequence size"));
+        return Err(bad(cmd, "the rendered frame does not match the sequence size"));
     }
     // One opaque white rectangle on opaque black: the mask every inpainting tool reads the same way.
     let mut mask = filmcraft_render::Image::filled(w, h, [0.0, 0.0, 0.0, 1.0]);
     let (rx, ry, rw, rh) = (
-        usize::try_from(rect.0).unwrap_or(0),
-        usize::try_from(rect.1).unwrap_or(0),
-        usize::try_from(rect.2).unwrap_or(0),
-        usize::try_from(rect.3).unwrap_or(0),
+        usize::try_from(setup.rect.0).unwrap_or(0),
+        usize::try_from(setup.rect.1).unwrap_or(0),
+        usize::try_from(setup.rect.2).unwrap_or(0),
+        usize::try_from(setup.rect.3).unwrap_or(0),
     );
     for row in ry..(ry + rh).min(h) {
         for col in rx..(rx + rw).min(w) {
@@ -133,53 +172,130 @@ pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
             mask.px[at + 2] = 1.0;
         }
     }
+    Ok((img, mask))
+}
+
+fn job_sidecar(s: &Session, setup: &JobSetup, kind: &str, job_id: &str, now: i64, size: (u32, u32), extra: Value) -> Result<Value> {
+    let fps = sequence_fps("review.patches", s)?;
+    let mut sidecar = json!({
+        "job": job_id,
+        "kind": kind,
+        "createdMs": now,
+        "startTick": setup.start.0,
+        "endTick": setup.end.0,
+        "startMs": fps.frame_to_ms(setup.rate.frame_at(setup.start)),
+        "endMs": fps.frame_to_ms(setup.rate.frame_at(setup.end)),
+        "frameWidth": size.0,
+        "frameHeight": size.1,
+        "rect": {"x": setup.rect.0, "y": setup.rect.1, "w": setup.rect.2, "h": setup.rect.3},
+        "frameFile": "frame.png",
+        "maskFile": "mask.png",
+    });
+    if let Some(extra) = extra.as_object() {
+        for (k, v) in extra {
+            sidecar[k] = v.clone();
+        }
+    }
+    Ok(sidecar)
+}
+
+/// Export the Program frame at `startTick` with the `rect` mask, for `endTick`'s span.
+pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.patchExport";
+    let setup = job_setup(s, p, CMD)?;
+    let (img, mask) = start_frame_and_mask(s, &setup, CMD)?;
+    let (w, h) = (img.w, img.h);
     let frame_bytes =
         filmcraft_export::still::encode(&img, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
     let mask_bytes =
         filmcraft_export::still::encode(&mask, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
 
-    let now = now_ms();
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    let job_id = format!("patch_{now}_{nanos:x}");
-    let dir = patches_dir(&cut).join(&job_id);
-    if !s.services.export_in_memory() {
-        std::fs::create_dir_all(&dir).map_err(|e| crate::EngineError::Other(format!("{}: {e}", dir.display())))?;
-    }
-    let write = |name: &str, bytes: &[u8]| -> Result<String> {
-        let path = dir.join(name).to_string_lossy().into_owned();
-        s.services.write_file(&path, bytes).map_err(|e| crate::EngineError::Other(format!("{path}: {e}")))?;
-        Ok(path)
-    };
-    let frame_path = write("frame.png", &frame_bytes)?;
-    let mask_path = write("mask.png", &mask_bytes)?;
-    let fps = sequence_fps(CMD, s)?;
-    let sidecar = json!({
-        "job": job_id,
-        "createdMs": now,
-        "startTick": start.0,
-        "endTick": end.0,
-        "startMs": fps.frame_to_ms(rate.frame_at(start)),
-        "endMs": fps.frame_to_ms(rate.frame_at(end)),
-        "frameWidth": w,
-        "frameHeight": h,
-        "rect": {"x": rect.0, "y": rect.1, "w": rect.2, "h": rect.3},
-        "frameFile": "frame.png",
-        "maskFile": "mask.png",
-    });
-    let sidecar_path = write("patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
+    let (job_id, dir, now) = new_job_dir(s, &setup.cut)?;
+    let frame_path = write_job_file(s, &dir, "frame.png", &frame_bytes)?;
+    let mask_path = write_job_file(s, &dir, "mask.png", &mask_bytes)?;
+    let sidecar = job_sidecar(s, &setup, "patch", &job_id, now, (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0)), json!({}))?;
+    let sidecar_path =
+        write_job_file(s, &dir, "patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
     s.toast(format!("Patch exported to {}", dir.display()));
     Ok(json!({
         "job": job_id,
+        "kind": "patch",
         "dir": dir.to_string_lossy(),
         "frame": frame_path,
         "mask": mask_path,
         "sidecar": sidecar_path,
-        "startTick": start.0,
-        "endTick": end.0,
+        "startTick": setup.start.0,
+        "endTick": setup.end.0,
         "startMs": sidecar["startMs"],
         "endMs": sidecar["endMs"],
         "frameWidth": w,
         "frameHeight": h,
+        "rect": sidecar["rect"],
+    }))
+}
+
+/// Export the whole span as a high-quality H.264 clip (`range.mp4`) for an external edit, plus
+/// the span-start frame and rectangle mask. The returned file is placed back by `review.patchApply`.
+pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.clipExport";
+    let setup = job_setup(s, p, CMD)?;
+    let (img, mask) = start_frame_and_mask(s, &setup, CMD)?;
+    let frame_bytes =
+        filmcraft_export::still::encode(&img, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    let mask_bytes =
+        filmcraft_export::still::encode(&mask, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+
+    let (job_id, dir, now) = new_job_dir(s, &setup.cut)?;
+    if s.services.export_in_memory() {
+        return Err(bad(CMD, "clip export needs a filesystem: this session writes exports in memory"));
+    }
+    let range_path = dir.join("range.mp4").to_string_lossy().into_owned();
+    let settings = filmcraft_export::ExportSettings {
+        format: filmcraft_export::Format::H264,
+        path: range_path.clone(),
+        range: Some(filmcraft_time::TimeRange::new(setup.start, setup.end - setup.start)),
+        scale: 1.0,
+        include_audio: true,
+        bitrate_mode: filmcraft_export::BitrateMode::Crf,
+        crf: 8.0,
+        ..filmcraft_export::ExportSettings::default()
+    };
+    let provider = s.media.full_res_provider(s.project.clone(), s.services.clone());
+    let _ = filmcraft_media::pending::take();
+    let report = filmcraft_export::export(&s.project, setup.seq_id, &settings, &provider, &filmcraft_export::Progress::default())
+        .map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    if filmcraft_media::pending::take() {
+        return Err(crate::EngineError::Other("the clip is still loading; export it again in a moment".into()));
+    }
+    let frame_path = write_job_file(s, &dir, "frame.png", &frame_bytes)?;
+    let mask_path = write_job_file(s, &dir, "mask.png", &mask_bytes)?;
+    let sidecar = job_sidecar(
+        s,
+        &setup,
+        "clip",
+        &job_id,
+        now,
+        (u32::try_from(img.w).unwrap_or(0), u32::try_from(img.h).unwrap_or(0)),
+        json!({"rangeFile": "range.mp4", "frames": report.frames}),
+    )?;
+    let sidecar_path =
+        write_job_file(s, &dir, "patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
+    s.toast(format!("Clip exported to {}", dir.display()));
+    Ok(json!({
+        "job": job_id,
+        "kind": "clip",
+        "dir": dir.to_string_lossy(),
+        "range": range_path,
+        "frame": frame_path,
+        "mask": mask_path,
+        "sidecar": sidecar_path,
+        "frames": report.frames,
+        "startTick": setup.start.0,
+        "endTick": setup.end.0,
+        "startMs": sidecar["startMs"],
+        "endMs": sidecar["endMs"],
+        "frameWidth": img.w,
+        "frameHeight": img.h,
         "rect": sidecar["rect"],
     }))
 }
@@ -203,6 +319,7 @@ pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
             let Ok(job) = parse_job(&value, &dir) else { continue };
             jobs.push(json!({
                 "job": job.id,
+                "kind": job.kind,
                 "dir": dir.to_string_lossy(),
                 "createdMs": job.created_ms,
                 "startTick": job.start.0,
@@ -217,12 +334,19 @@ pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"patches": jobs}))
 }
 
-/// Import a patch result and place it over the main track for the job's span.
+/// Import a patch or clip result and place it over the main track for the job's span. The result
+/// goes on a new video track; its audio follows onto a new audio track only when `audio` is true
+/// (the still flow's default stays off). A result longer than the span is trimmed to it; a shorter
+/// one holds its last frame to the span end (the placement duration), reported as `shorter`.
 pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.patchApply";
     let cut = cut_dir(p)?;
     let Some(path) = p.get("path").and_then(Value::as_str).filter(|v| !v.trim().is_empty()) else {
         return Err(bad(CMD, "need path: the result file from the inpainting tool"));
+    };
+    let audio = match p.get("audio") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad(CMD, "audio must be a boolean"))?,
     };
     let Some(seq_id) = s.state.active_sequence else {
         return Err(bad(CMD, "open the cut's sequence first: the result is placed on its timeline"));
@@ -241,10 +365,25 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let imported = s.execute("file.import", json!({"paths": [path]}))?;
     let item = imported["items"].as_array().and_then(|a| a.first()).and_then(Value::as_u64).ok_or_else(|| bad(CMD, "the result did not import"))?;
-    let placed =
-        s.execute("timeline.place", json!({"item": item, "track": "new", "time": start.0, "duration": (end - start).0, "video": true, "audio": false}))?;
-    let clip = placed["clips"].as_array().and_then(|a| a.first()).and_then(Value::as_u64).ok_or_else(|| bad(CMD, "the result was not placed"))?;
-    let size = s.project.source_size(filmcraft_project::ItemId(item));
+    let item_id = filmcraft_project::ItemId(item);
+    let span = end - start;
+    let result_len = s
+        .project
+        .item(item_id)
+        .map(|pi| match &pi.kind {
+            filmcraft_project::ItemKind::Media(m) if matches!(m.info.kind, filmcraft_media::MediaKind::Still) => pi.frame_rate().frame_duration(),
+            _ => pi.duration(),
+        })
+        .unwrap_or(span);
+    let shorter = result_len < span;
+    let mut place = json!({"item": item, "track": "new", "time": start.0, "duration": span.0, "video": true, "audio": audio});
+    if audio {
+        place["audioTrack"] = json!("new");
+    }
+    let placed = s.execute("timeline.place", place)?;
+    let clips: Vec<u64> = placed["clips"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+    let clip = *clips.first().ok_or_else(|| bad(CMD, "the result was not placed"))?;
+    let size = s.project.source_size(item_id);
     let mut transform = Value::Null;
     let mut fit = "full-frame";
     if let Some((res_w, res_h)) = size
@@ -263,11 +402,15 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
     s.toast("Patch result placed over the main track.".to_string());
     Ok(json!({
         "job": job.as_ref().map(|j| j.id.clone()),
+        "kind": job.as_ref().map(|j| j.kind.clone()),
         "item": item,
         "clip": clip,
+        "audioClip": clips.get(1).copied(),
         "startTick": start.0,
         "endTick": end.0,
         "resultSize": size.map(|(w, h)| json!([w, h])),
+        "resultTicks": result_len.0,
+        "shorter": shorter,
         "fit": fit,
         "transform": transform,
     }))
@@ -283,7 +426,7 @@ mod tests {
     use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick};
     use serde_json::json;
 
-    use super::{apply_patch, export_patch, list_patches};
+    use super::{apply_patch, export_clip, export_patch, list_patches};
     use crate::Session;
 
     fn session() -> (Session, ItemId) {
@@ -387,6 +530,68 @@ mod tests {
         assert_eq!(top[0].range().start, FrameRate::FPS_24.tick_of(24));
         assert_eq!(top[0].range().end(), FrameRate::FPS_24.tick_of(72));
         let _ = apply_patch;
+        std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn export_clip_writes_range_and_sidecar_and_lists_the_kind() {
+        let (mut s, _) = session();
+        let cut = cut_dir("clip");
+        let out = export_clip(&mut s, &export_params(&cut)).unwrap();
+        assert_eq!(out["kind"], "clip");
+        let dir = PathBuf::from(out["dir"].as_str().unwrap());
+        for name in ["range.mp4", "frame.png", "mask.png", "patch.json"] {
+            assert!(dir.join(name).is_file(), "{name} was written");
+        }
+        let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("patch.json")).unwrap()).unwrap();
+        assert_eq!(sidecar["kind"], "clip");
+        assert_eq!(sidecar["rangeFile"], "range.mp4");
+        assert_eq!(sidecar["frames"], out["frames"]);
+        assert!(out["frames"].as_u64().unwrap() >= 48, "two seconds at 24 fps: {}", out["frames"]);
+        let listed = list_patches(&mut s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        let jobs = listed["patches"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["kind"], "clip");
+        std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn apply_a_video_result_with_its_audio_places_both_on_new_tracks() {
+        let (mut s, _) = session();
+        let cut = cut_dir("clipapply");
+        let out = export_clip(&mut s, &export_params(&cut)).unwrap();
+        let job = out["job"].as_str().unwrap().to_string();
+        // The exported range itself stands in for an external edit's return (same size, 2 s).
+        let applied =
+            apply_patch(&mut s, &json!({"cutDir": cut.to_str().unwrap(), "job": job, "path": out["range"].as_str().unwrap(), "audio": true})).unwrap();
+        assert_eq!(applied["kind"], "clip");
+        assert_eq!(applied["fit"], "full-frame");
+        assert_eq!(applied["shorter"], false);
+        assert!(applied["audioClip"].as_u64().is_some(), "the audio landed on its own clip: {applied}");
+        let seq = s.active_sequence().unwrap();
+        assert_eq!(seq.video_tracks.last().unwrap().items.len(), 1, "the edited clip sits on a new top track");
+        assert_eq!(seq.video_tracks.last().unwrap().items[0].range().start, FrameRate::FPS_24.tick_of(24));
+        assert_eq!(seq.video_tracks.last().unwrap().items[0].range().end(), FrameRate::FPS_24.tick_of(72));
+        assert!(seq.audio_tracks.iter().any(|t| t.items.len() == 1), "its audio sits on a new audio track");
+        std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn apply_reports_a_result_shorter_than_the_span() {
+        let (mut s, _) = session();
+        let cut = cut_dir("short");
+        let out = export_patch(&mut s, &export_params(&cut)).unwrap();
+        let job = out["job"].as_str().unwrap().to_string();
+        let result = cut.join("short.png");
+        image::RgbaImage::from_pixel(128, 72, image::Rgba([40, 200, 40, 255])).save(&result).unwrap();
+        let applied = apply_patch(&mut s, &json!({"cutDir": cut.to_str().unwrap(), "job": job, "path": result.to_str().unwrap(), "audio": "yes"})).unwrap_err();
+        assert!(applied.to_string().contains("audio"), "{applied}");
+        let applied = apply_patch(&mut s, &json!({"cutDir": cut.to_str().unwrap(), "job": job, "path": result.to_str().unwrap()})).unwrap();
+        assert_eq!(applied["shorter"], true, "a still holds for the span, and says so: {applied}");
+        assert!(
+            s.active_sequence().unwrap().audio_tracks.iter().all(|t| t.items.is_empty() || t.items[0].range().start == Tick::ZERO),
+            "no audio track was added by default"
+        );
         std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
     }
 
