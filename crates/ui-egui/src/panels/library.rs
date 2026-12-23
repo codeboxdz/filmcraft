@@ -6,13 +6,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use egui::{Align2, Color32, Rect, Sense, vec2};
+use egui::{Align2, Color32, Rect, Sense, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::FilmcraftApp;
 use crate::native_dialogs::FileDialog;
 use crate::theme::Tokens;
+use crate::widgets::CenteredDialog as _;
 use afif_library::{CutSummary, DerivedState, LibraryScan, PendingCut, scan_library};
 
 /// Slot for a library scan: the worker thread writes it, the panel polls it each frame.
@@ -29,6 +30,77 @@ pub const ROOT_OVERRIDE_ENV: &str = "WARNCRAFT_LIBRARY_ROOT";
 
 const CARD_H: f32 = 76.0;
 const PENDING_H: f32 = 60.0;
+
+/// The Add Episode dialog's working copy: a title, the chosen files, and how the video lands in
+/// the new folder (link by default — no duplicate storage).
+#[derive(Clone, Debug)]
+pub struct AddEpisodeDraft {
+    pub title: String,
+    pub video: String,
+    pub srt: String,
+    pub mode: String,
+    pub error: String,
+}
+
+impl AddEpisodeDraft {
+    fn new() -> Self {
+        Self { title: String::new(), video: String::new(), srt: String::new(), mode: "link".to_string(), error: String::new() }
+    }
+}
+
+/// The Process dialog's working copy for one pending cut. Stages are booleans per stage name;
+/// the full default sequence keeps `rebuild` twice (before and after locate).
+#[derive(Clone, Debug)]
+pub struct ProcessDraft {
+    pub cut: String,
+    pub language: String,
+    pub srt: String,
+    pub asr: bool,
+    pub subs: bool,
+    pub rebuild: bool,
+    pub locate: bool,
+    pub vision: bool,
+    pub error: String,
+}
+
+impl ProcessDraft {
+    fn for_pending(cut: &PendingCut) -> Self {
+        Self {
+            cut: cut.path.display_string(),
+            language: cut.language.clone().unwrap_or_default(),
+            srt: cut.srt_hint.as_ref().map_or_else(String::new, |p| p.display_string()),
+            asr: true,
+            subs: false,
+            rebuild: true,
+            locate: true,
+            vision: true,
+            error: String::new(),
+        }
+    }
+
+    pub fn stages(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.asr {
+            out.push("asr".to_string());
+        }
+        if self.subs {
+            out.push("subs".to_string());
+        }
+        if self.rebuild {
+            out.push("rebuild".to_string());
+        }
+        if self.locate {
+            out.push("locate".to_string());
+            if self.rebuild {
+                out.push("rebuild".to_string());
+            }
+        }
+        if self.vision {
+            out.push("vision".to_string());
+        }
+        out
+    }
+}
 
 /// The Library page's own state: the scanned library, the view on screen and the selection.
 /// Only the folder and the view are remembered between sessions; everything else is rebuilt by a scan.
@@ -61,6 +133,15 @@ pub struct LibraryState {
     pub scanned: bool,
     #[serde(skip)]
     pub slot: LibrarySlot,
+    /// The Add Episode dialog, when open. Transient: never persisted.
+    #[serde(skip)]
+    pub add_dialog: Option<AddEpisodeDraft>,
+    /// The Process dialog for a pending cut, when open. Transient: never persisted.
+    #[serde(skip)]
+    pub process_dialog: Option<ProcessDraft>,
+    /// The last pipeline progress snapshot (`review.processProgress`); drives the notices line.
+    #[serde(skip)]
+    pub process: Option<Value>,
 }
 
 impl LibraryState {
@@ -203,6 +284,42 @@ pub fn poll(app: &mut FilmcraftApp) -> bool {
     }
 }
 
+/// Poll the pipeline job's progress into the Library state. When a run finishes unseen, rescan
+/// and land on Processed with the finished cut selected (highlight only; it is not loaded).
+pub fn poll_process(app: &mut FilmcraftApp) {
+    let Ok(progress) = app.session.execute("review.processProgress", serde_json::json!({})) else { return };
+    let running = progress.get("running").and_then(Value::as_bool).unwrap_or(false);
+    let finished_unseen = progress.get("finished_unseen").and_then(Value::as_bool).unwrap_or(false);
+    app.ui.library.process = Some(progress.clone());
+    if finished_unseen && !running {
+        let _ = app.session.execute("review.processAck", serde_json::json!({}));
+        if let Some(cut) = progress.get("cut").and_then(Value::as_str) {
+            app.ui.library.selected = Some(Path::new(cut).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        }
+        app.ui.library.view = "processed".to_string();
+        scan(app);
+    }
+}
+
+/// Start processing one pending cut through the engine command.
+fn start_process(app: &mut FilmcraftApp, draft: &ProcessDraft) {
+    let mut params = serde_json::json!({"cutDir": draft.cut, "stages": draft.stages()});
+    if !draft.language.trim().is_empty() {
+        params["language"] = serde_json::json!(draft.language.trim());
+    }
+    if !draft.srt.trim().is_empty() {
+        params["srtPath"] = serde_json::json!(draft.srt.trim());
+    }
+    match app.session.execute("review.processCut", params) {
+        Ok(_) => app.ui.library.process_dialog = None,
+        Err(e) => {
+            if let Some(d) = app.ui.library.process_dialog.as_mut() {
+                d.error = e.to_string();
+            }
+        }
+    }
+}
+
 /// Whether a loaded cut makes the Edit and Export surfaces usable (WC17 tab gating).
 pub fn cut_loaded(app: &FilmcraftApp) -> bool {
     app.ui.review_panel.detail.is_some()
@@ -226,9 +343,11 @@ pub fn derived_state_label(cut: &CutSummary) -> &'static str {
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
     poll(app);
+    poll_process(app);
     crate::panels::review::poll_load(app, ui.ctx());
     first_scan(app);
-    if app.ui.library.loading || app.ui.review_panel.loading {
+    let processing = app.ui.library.process.as_ref().is_some_and(|p| p.get("running").and_then(Value::as_bool).unwrap_or(false));
+    if app.ui.library.loading || app.ui.review_panel.loading || processing {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
     ui.painter().rect_filled(rect, t.radius, t.panel_bg);
@@ -240,6 +359,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     notices(app, ui);
     ui.add_space(4.0);
     list(app, ui);
+    add_episode_dialog(app, ui);
+    process_dialog(app, ui);
 }
 
 /// The first draw of a session scans the remembered or Warnwatch library folder, if there is one.
@@ -277,6 +398,11 @@ fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
         if refresh.clicked() {
             scan(app);
         }
+        let add = ui.add_enabled(!root.is_empty(), egui::Button::new(tl!("Add episode…")));
+        app.auto.add_response("library.addEpisode", &add, tl!("Add episode"));
+        if add.clicked() {
+            app.ui.library.add_dialog = Some(AddEpisodeDraft::new());
+        }
     });
     // The write guard will refuse this library's review writes: say so here, not when a save fails.
     if let Some(guard) = app.session.automation_write_root.as_ref()
@@ -311,7 +437,7 @@ fn view_switch(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
 }
 
 /// Empty states, scan problems and the outcome of the last cut load.
-fn notices(app: &FilmcraftApp, ui: &mut egui::Ui) {
+fn notices(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     let warn = Color32::from_rgb(220, 150, 80);
     if app.ui.library.effective_root().is_empty() {
         ui.label(egui::RichText::new("Pick the folder that holds your cuts with Change…").color(app.tokens.text_dim));
@@ -331,6 +457,27 @@ fn notices(app: &FilmcraftApp, ui: &mut egui::Ui) {
         ui.label("Opening the cut…");
     } else if app.ui.library.selected.is_some() && !review.message.is_empty() {
         ui.colored_label(warn, &review.message);
+    }
+    if let Some(p) = &app.ui.library.process {
+        let running = p.get("running").and_then(Value::as_bool).unwrap_or(false);
+        let stage = p.get("stage").and_then(Value::as_str).unwrap_or("");
+        let pct = p.get("pct").and_then(Value::as_f64).unwrap_or(0.0);
+        let message = p.get("message").and_then(Value::as_str).unwrap_or("");
+        if running {
+            ui.horizontal(|ui| {
+                let text = if stage.is_empty() { format!("Processing… {message}") } else { format!("Processing: {stage} ({pct:.0}%) {message}") };
+                let r = ui.label(&text);
+                app.auto.add_response("library.process.status", &r, &text);
+                let cancel = ui.button(tl!("Cancel"));
+                app.auto.add_response("library.process.cancel", &cancel, tl!("Cancel processing"));
+                if cancel.clicked() {
+                    let _ = app.session.execute("review.cancelProcess", serde_json::json!({}));
+                }
+            });
+            ui.add(egui::ProgressBar::new(pct as f32 / 100.0));
+        } else if p.get("ok").and_then(Value::as_bool) == Some(false) {
+            ui.colored_label(Color32::from_rgb(220, 150, 80), format!("Processing failed: {message}"));
+        }
     }
 }
 
@@ -369,8 +516,163 @@ fn list(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     });
 }
 
-/// One Unprocessed card: the folder, "Not processed yet", and the video if one was found. Clicking
-/// it loads nothing: there is no machine layer to review yet.
+/// The Add Episode dialog: title, video and optional subtitle, and how the video lands in the
+/// new folder. Adding ingests only; processing starts from the Unprocessed card's Process… .
+fn add_episode_dialog(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    let Some(mut draft) = app.ui.library.add_dialog.take() else { return };
+    let ctx = ui.ctx().clone();
+    let mut close = false;
+    let mut add = false;
+    egui::Window::new(tl!("Add episode")).id(egui::Id::unique("library-add-episode")).collapsible(false).resizable(false).centered(&ctx).show(&ctx, |ui| {
+        ui.set_min_width(420.0);
+        ui.horizontal(|ui| {
+            ui.label(tl!("Title"));
+            let r = crate::widgets::accessible_name(
+                ui.add(egui::TextEdit::singleline(&mut draft.title).desired_width(280.0).hint_text("S01E05")),
+                tl!("Episode title"),
+            );
+            app.auto.add_response("library.add.title", &r, tl!("Episode title"));
+        });
+        ui.horizontal(|ui| {
+            ui.label(tl!("Video"));
+            let r = ui.label(if draft.video.is_empty() { "—".to_string() } else { draft.video.clone() });
+            app.auto.add_response("library.add.videoPath", &r, tl!("Video file"));
+            if ui.button(tl!("Choose…")).clicked() {
+                let draft2 = draft.clone();
+                app.pick_ui(FileDialog::open_file(tl!("Video"), &["mkv", "mp4", "webm", "mov", "m4v", "avi"]), move |app, paths| {
+                    if let Some(first) = paths.into_iter().next() {
+                        let mut d = app.ui.library.add_dialog.take().unwrap_or(draft2.clone());
+                        d.video = first;
+                        if d.title.trim().is_empty()
+                            && let Some(stem) = Path::new(&d.video).file_stem()
+                        {
+                            d.title = stem.to_string_lossy().into_owned();
+                        }
+                        app.ui.library.add_dialog = Some(d);
+                    } else {
+                        app.ui.library.add_dialog = Some(draft2);
+                    }
+                });
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(tl!("Subtitle"));
+            let r = ui.label(if draft.srt.is_empty() { "—".to_string() } else { draft.srt.clone() });
+            app.auto.add_response("library.add.srtPath", &r, tl!("Subtitle file"));
+            if ui.button(tl!("Choose…")).clicked() {
+                let draft2 = draft.clone();
+                app.pick_ui(FileDialog::open_file(tl!("Subtitle"), &["srt"]), move |app, paths| {
+                    let mut d = app.ui.library.add_dialog.take().unwrap_or(draft2);
+                    if let Some(first) = paths.into_iter().next() {
+                        d.srt = first;
+                    }
+                    app.ui.library.add_dialog = Some(d);
+                });
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(tl!("Place video by"));
+            for (mode, label) in [("link", "Link"), ("copy", "Copy"), ("move", "Move")] {
+                let r = ui.selectable_label(draft.mode == mode, label);
+                app.auto.add_response(&format!("library.add.mode.{mode}"), &r, label);
+                if r.clicked() {
+                    draft.mode = mode.to_string();
+                }
+            }
+        });
+        if !draft.error.is_empty() {
+            ui.colored_label(Color32::from_rgb(220, 150, 80), &draft.error);
+        }
+        ui.horizontal(|ui| {
+            let can_add = !draft.title.trim().is_empty() && !draft.video.trim().is_empty();
+            let b = ui.add_enabled(can_add, egui::Button::new(tl!("Add episode")));
+            app.auto.add_response("library.add.submit", &b, tl!("Add episode"));
+            add = b.clicked();
+            if ui.button(tl!("Cancel")).clicked() {
+                close = true;
+            }
+        });
+    });
+    close |= crate::widgets::escape_closes(&ctx);
+    if add {
+        let root = app.ui.library.effective_root();
+        let mut params = serde_json::json!({"libraryRoot": root, "title": draft.title.trim(), "videoPath": draft.video.trim(), "mode": draft.mode});
+        if !draft.srt.trim().is_empty() {
+            params["srtPath"] = serde_json::json!(draft.srt.trim());
+        }
+        match app.session.execute("review.addEpisode", params) {
+            Ok(_) => {
+                close = true;
+                app.ui.library.view = "unprocessed".to_string();
+                scan(app);
+            }
+            Err(e) => draft.error = e.to_string(),
+        }
+    }
+    app.ui.library.add_dialog = if close { None } else { Some(draft) };
+}
+
+/// The Process dialog for one pending cut: stages, language, and its subtitle.
+fn process_dialog(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    let Some(mut draft) = app.ui.library.process_dialog.take() else { return };
+    let ctx = ui.ctx().clone();
+    let mut close = false;
+    let mut start = false;
+    egui::Window::new(tl!("Process cut")).id(egui::Id::unique("library-process-cut")).collapsible(false).resizable(false).centered(&ctx).show(&ctx, |ui| {
+        ui.set_min_width(420.0);
+        ui.label(Path::new(&draft.cut).file_name().map_or("".to_string(), |n| n.to_string_lossy().into_owned()));
+        ui.label(tl!("Stages"));
+        for (stage, on) in
+            [("asr", &mut draft.asr), ("subs", &mut draft.subs), ("rebuild", &mut draft.rebuild), ("locate", &mut draft.locate), ("vision", &mut draft.vision)]
+        {
+            let c = ui.checkbox(on, stage);
+            app.auto.add_response(&format!("library.process.stage.{stage}"), &c, stage);
+        }
+        ui.horizontal(|ui| {
+            ui.label(tl!("Language"));
+            let r = crate::widgets::accessible_name(ui.add(egui::TextEdit::singleline(&mut draft.language).desired_width(80.0)), tl!("Language"));
+            app.auto.add_response("library.process.language", &r, tl!("Language"));
+        });
+        ui.horizontal(|ui| {
+            ui.label(tl!("Subtitle (.srt)"));
+            let r = ui.label(if draft.srt.is_empty() { "—".to_string() } else { draft.srt.clone() });
+            app.auto.add_response("library.process.srtPath", &r, tl!("Subtitle file"));
+            if ui.button(tl!("Choose…")).clicked() {
+                let draft2 = draft.clone();
+                app.pick_ui(FileDialog::open_file(tl!("Subtitle"), &["srt"]), move |app, paths| {
+                    let mut d = app.ui.library.process_dialog.take().unwrap_or(draft2);
+                    if let Some(first) = paths.into_iter().next() {
+                        d.srt = first;
+                    }
+                    app.ui.library.process_dialog = Some(d);
+                });
+            }
+        });
+        if !draft.error.is_empty() {
+            ui.colored_label(Color32::from_rgb(220, 150, 80), &draft.error);
+        }
+        ui.horizontal(|ui| {
+            let b = ui.add_enabled(!draft.stages().is_empty(), egui::Button::new(tl!("Start processing")));
+            app.auto.add_response("library.process.submit", &b, tl!("Start processing"));
+            start = b.clicked();
+            if ui.button(tl!("Cancel")).clicked() {
+                close = true;
+            }
+        });
+    });
+    close |= crate::widgets::escape_closes(&ctx);
+    if start {
+        if draft.locate && !draft.rebuild {
+            draft.error = "Locate needs a Rebuild first — tick Rebuild as well.".to_string();
+        } else {
+            start_process(app, &draft);
+            close = app.ui.library.process_dialog.is_none();
+        }
+    }
+    app.ui.library.process_dialog = if close { None } else { Some(draft) };
+}
+
+/// One Unprocessed card: the folder, "Not processed yet", the video if found, and Process… .
 fn pending_card(ui: &mut egui::Ui, app: &mut FilmcraftApp, cut: &PendingCut) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), PENDING_H), Sense::click());
     let t = app.tokens;
@@ -382,6 +684,12 @@ fn pending_card(ui: &mut egui::Ui, app: &mut FilmcraftApp, cut: &PendingCut) {
     let meta = format!("Not processed yet · {lang} · {video}");
     painter.text(rect.min + vec2(12.0, 32.0), Align2::LEFT_TOP, &meta, Tokens::ui(11.5), t.text_dim);
     app.auto.add_response(&format!("library.pending.{}", cut.id), &response, &cut.id);
+    let btn_rect = Rect::from_min_size(pos2(rect.max.x - 92.0, rect.min.y + 18.0), vec2(80.0, 24.0));
+    let b = ui.put(btn_rect, egui::Button::new(tl!("Process…")));
+    app.auto.add_response(&format!("library.pending.process.{}", cut.id), &b, tl!("Process cut"));
+    if b.clicked() {
+        app.ui.library.process_dialog = Some(ProcessDraft::for_pending(cut));
+    }
 }
 
 /// One Processed card: counts, derived state, stale mark and the video; the load happens on click.

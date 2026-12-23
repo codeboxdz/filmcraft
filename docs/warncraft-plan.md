@@ -1011,6 +1011,43 @@ undo routing (W7) extended to all three via `review::owns_focus`:
   reviewed); selecting an annotation in Annotations and clicking Inspector `t3` retiered it 1→3
   in the file; Center-half in Patches & Apply set the preset rectangle.
 
+## 40. Add an episode from the Library UI (2026-12-23)
+
+New episodes no longer need a terminal: the Library gains an end-to-end ingest + processing flow
+(owner decisions: link by default, explicit Process step, full stage sequence preselected, rescan
+into Processed on completion):
+
+- **W27 (ingest):** `review.addEpisode {libraryRoot, title, videoPath, srtPath?, mode}` ports
+  Warnwatch's `video_add` rules into the engine (`crates/engine/src/review/ingest.rs`): slugify
+  the title, refuse reserved/scratch names and existing folders, refuse roots outside the
+  automation write root, copy the subtitle first and place the video last (link/copy/move) so a
+  failure never deletes the only copy with the half-made folder. The folder then scans as a
+  pending cut.
+- **W28 (processing):** `review.processCut {cutDir, stages?, language?, srtPath?}` runs the
+  library root's `pipeline.py` (found via the cut's parent, venv python required) on a background
+  thread, one job at a time, parsing its JSON-line events into `Session.pipeline_job` progress
+  (stage, message, stage-fraction pct). `review.processProgress` / `review.cancelProcess` /
+  `review.processAck` complete the set; cancel kills the child immediately. Defaults to the full
+  sequence `asr,rebuild,locate,rebuild,vision`; `subs` joins only when ticked, with its SRT.
+- **Panel:** *Add episode…* beside Refresh opens a dialog (title, video/subtitle pickers, Link
+  default). Unprocessed cards gain *Process…*, opening the same dialog pre-filled (language and
+  SRT hint from the scan). While a run is active the Library header shows stage + % + Cancel with
+  a progress bar; on an unseen finish it acks, rescans, switches to Processed, and highlights the
+  cut (without loading it). All actions are engine commands, so the CLI/control channel drive
+  the identical flow.
+- **Verified:** 3 engine tests (slug rules; link + subtitle-copy ingest and duplicate refusal;
+  reserved-name/bad-file refusals) and 1 UI test (dialog → linked pending card → Process dialog
+  with the default stages). Engine lib 1008 passed, ui-egui lib 415 passed, integration 884
+  passed / 8 ignored, clippy `-D warnings` and fmt clean; the wasm-clock guard test caught the
+  new module's `std::time::Instant` and it now uses `web_time`.
+- **Live check (2026-12-23)** in a throwaway library under `/tmp` (deleted after; `work/`
+  untouched): the Add episode dialog rendered as designed; `review.addEpisode` linked a 1-second
+  test video into `live-episode-en/`; after rescan the card appeared under Unprocessed with its
+  Process… button, and the Process dialog showed the full default stage set. A real pipeline run
+  was deliberately not launched live (GPU minutes for a fake clip); start/cancel/progress are
+  covered by the engine job shape shared with peaks/shots and the UI test's dialog flow.
+
+
 
 
 

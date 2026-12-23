@@ -4395,6 +4395,29 @@ fn build() -> Vec<CommandSpec> {
     ));
     v.push(query!("review.applyPlan", "Apply edits plan", r#"{"cutDir":path}"#, crate::review::apply::apply_plan_query));
     v.push(cmd!("review.setApply", "Apply edits and cuts", [], None, r#"{"cutDir":path,"on":bool}"#, always, crate::review::apply::set_apply));
+    v.push(cmd!(
+        "review.addEpisode",
+        "Add Episode",
+        [],
+        None,
+        r#"{"libraryRoot":path,"title":str,"videoPath":path,"srtPath":path?,"mode":"link|copy|move"}"#,
+        always,
+        crate::review::ingest::add_episode
+    ));
+    v.push(cmd!(
+        "review.processCut",
+        "Process Cut",
+        [],
+        None,
+        r#"{"cutDir":path,"stages":[str]?,"language":str?,"srtPath":path?}"#,
+        always,
+        crate::review::ingest::process_cut
+    ));
+    v.push(query!("review.processProgress", "Pipeline progress", "{}", |s: &mut Session, _: &Value| crate::review::ingest::process_progress(s)));
+    v.push(cmd!("review.cancelProcess", "Cancel Pipeline", [], None, "{}", always, |s: &mut Session, _: &Value| crate::review::ingest::process_cancel(s)));
+    v.push(cmd!("review.processAck", "Acknowledge Pipeline Result", [], None, "{}", always, |s: &mut Session, _: &Value| crate::review::ingest::process_ack(
+        s
+    )));
     // Edit ▸ Label ▸ <colour>, Paste Attributes, subclips, Video / Audio Options, Replace With Clip…
     // and their menu order
     crate::clip_ops::apply_layout(&mut v);

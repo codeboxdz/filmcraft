@@ -577,6 +577,9 @@ pub struct Session {
     /// Shot detection progress and cancellation, owned by the session so it survives panels. It uses
     /// the same job type as the waveform (W25).
     pub shots_job: review::PeaksJob,
+    /// External pipeline (`pipeline.py`) progress/cancellation for a cut being processed from the
+    /// Library. One job at a time (the GPU is shared).
+    pub pipeline_job: review::ingest::PipelineJob,
     /// Synthesized narrations (`tts.render` fills it from a background job).
     pub tts_cache: narration::SynthCache,
     /// Dynamic (J/K/L) trimming and trim-mode loop playback in progress.
@@ -700,6 +703,7 @@ impl Session {
             automation_write_root: Some(std::env::var_os("FILMCRAFT_AUTOMATION_WRITE_ROOT").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)),
             review_write_roots: Vec::new(),
             shots_job: review::PeaksJob::default(),
+            pipeline_job: Default::default(),
             tts_cache: Default::default(),
             trim_play: Default::default(),
             shortcuts: shortcuts::Shortcuts::new(),
