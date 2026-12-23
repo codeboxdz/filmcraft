@@ -251,10 +251,14 @@ fn export_preview_command<'a>(app: &FilmcraftApp, id: &'a str, params: &Value) -
     }
 }
 
-/// W7: Ctrl+Z / Ctrl+Shift+Z in the Review panel step the annotation history. A focused text field
+/// W7: Ctrl+Z / Ctrl+Shift+Z in a review panel step the annotation history. A focused text field
 /// keeps its own text undo. Kept separate so `invoke_command` stays within the complexity limit.
 fn review_history(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str) -> Option<Result<Value, String>> {
-    if app.ui.focused == PanelKind::Review && matches!(id, "edit.undo" | "edit.redo") && !ctx.text_edit_focused() && app.ui.review_panel.detail.is_some() {
+    if crate::panels::review::owns_focus(app.ui.focused)
+        && matches!(id, "edit.undo" | "edit.redo")
+        && !ctx.text_edit_focused()
+        && app.ui.review_panel.detail.is_some()
+    {
         let cut_dir = app.ui.review_panel.cut_path.trim().to_string();
         let params = json!({"cutDir": cut_dir});
         let result = invoke_command(app, ctx, if id == "edit.undo" { "review.undo" } else { "review.redo" }, params);

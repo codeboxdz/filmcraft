@@ -26,7 +26,7 @@ fn open(d: &mut Driver, cut: &Path) {
     review.cut_path = cut.to_string_lossy().to_string();
     review.detail = Some(Arc::new(detail));
     d.ok("ui.panel.show", json!({"panel": "Timeline"}));
-    d.ok("ui.panel.show", json!({"panel": "Review"}));
+    d.ok("ui.set", json!({"workspace": "Review"}));
     d.frames(6);
 }
 

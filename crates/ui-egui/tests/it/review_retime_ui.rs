@@ -72,8 +72,9 @@ fn open(d: &mut Driver, cut: &Path) {
     review.detail = Some(Arc::new(detail));
     review.annotations = list;
     d.ok("ui.panel.show", serde_json::json!({"panel": "Timeline"}));
-    d.ok("ui.panel.show", serde_json::json!({"panel": "Review"}));
-    d.frames(6);
+    // The Review workspace docks all three review panels front-facing, as users see them.
+    d.ok("ui.set", serde_json::json!({"workspace": "Review"}));
+    d.frames(12);
 }
 
 #[test]
@@ -178,7 +179,7 @@ fn clicking_into_the_description_field_allows_typing() {
     let id = "ann_1795695302946_3863175b";
     d.ok("ui.click", serde_json::json!({"id": format!("timeline.review.span.{id}")}));
     d.frames(4);
-    let panel = d.rect("panel.Review");
+    let panel = d.rect("panel.Annotations");
     for _ in 0..12 {
         let field = d.rect("review.inspector.description.en");
         if field[1] >= panel[1] && field[1] + field[3] <= panel[1] + panel[3] {
@@ -508,16 +509,35 @@ fn new_annotation_makes_a_draft_from_a_topic_on_the_playhead_or_the_marks() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
-/// Scroll the Review panel until `id` is inside it, then click: the panel is shorter than its
-/// content, so a section below the inspector starts off-screen.
+/// Which review panel owns `id` (by id prefix, not geometry — a just-revealed widget can sit
+/// outside its panel's rect for a frame), for scrolling to it.
+fn review_panel_of(d: &mut Driver, id: &str) -> String {
+    let _ = d;
+    if id.starts_with("review.patch") || id.starts_with("review.clip") || id.starts_with("review.apply") || id.starts_with("review.export") {
+        "panel.PatchesApply".to_string()
+    } else if id.starts_with("review.inspector")
+        || id.starts_with("review.state")
+        || id.starts_with("review.annotation")
+        || id.starts_with("review.scene")
+        || id.starts_with("review.sibling")
+    {
+        "panel.Annotations".to_string()
+    } else {
+        "panel.Review".to_string()
+    }
+}
+
+/// Scroll the panel that owns `id` until it is inside that panel, then click. Steps are small:
+/// a full-page scroll in a short panel overshoots the widget past the panel's top edge.
 fn click_in_review_panel(d: &mut Driver, id: &str) {
-    for _ in 0..16 {
-        let panel = d.rect("panel.Review");
+    for _ in 0..40 {
+        let panel_id = review_panel_of(d, id);
+        let panel = d.rect(&panel_id);
         let r = d.rect(id);
         if r[1] >= panel[1] && r[1] + r[3] <= panel[1] + panel[3] {
             break;
         }
-        let dy = if r[1] < panel[1] { 300.0 } else { -300.0 };
+        let dy = if r[1] < panel[1] { 60.0 } else { -60.0 };
         d.ok("ui.scroll", serde_json::json!({"x": panel[0] + 20.0, "y": panel[1] + panel[3] / 2.0, "dy": dy}));
         d.frames(2);
     }
@@ -536,7 +556,20 @@ fn patch_preset_export_and_apply_round_trip() {
         let q = d.harness.state().session.active_sequence().unwrap();
         (q.settings.width, q.settings.height)
     };
+    eprintln!(
+        "DBG panels: review={:?} ann={:?} patches={:?}",
+        d.elements("panel.Review").first().and_then(|e| e["rect"].as_array().cloned()),
+        d.elements("panel.Annotations").first().and_then(|e| e["rect"].as_array().cloned()),
+        d.elements("panel.PatchesApply").first().and_then(|e| e["rect"].as_array().cloned())
+    );
+    d.snapshot("patches-debug", None);
+    eprintln!("DBG center before = {:?}", d.elements("review.patch.center").first().and_then(|e| e["rect"].as_array().cloned()));
     click_in_review_panel(&mut d, "review.patch.center");
+    eprintln!(
+        "DBG center after = {:?} rect={:?}",
+        d.elements("review.patch.center").first().and_then(|e| e["rect"].as_array().cloned()),
+        d.harness.state().ui.review_panel.patch_rect
+    );
     let rect = d.harness.state().ui.review_panel.patch_rect;
     assert_eq!(rect, Some([0.25, 0.25, 0.5, 0.5]), "the preset centres a half-frame rectangle");
 

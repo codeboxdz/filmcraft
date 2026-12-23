@@ -173,6 +173,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, p: PanelKind, rect: Rect)
         PanelKind::TextToSpeech => tts::show(app, ui, rect),
         PanelKind::ProjectNotes => notes::show(app, ui, rect),
         PanelKind::Review => review::show(app, ui, rect),
+        PanelKind::Annotations => review::show_annotations(app, ui, rect),
+        PanelKind::PatchesApply => review::show_patches_apply(app, ui, rect),
         PanelKind::Library => library::show(app, ui, rect),
         other => crate::dock::placeholder(ui, rect, &app.tokens, &tlf!("{panel} — coming in a later milestone", panel = crate::i18n::t(other.title()))),
     }

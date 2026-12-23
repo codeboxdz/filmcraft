@@ -1,5 +1,7 @@
-//! Review panel: the machine layer of one cut (events, hit groups, visual hits) as a clickable list.
-//! Clicking a row seeks the Program monitor to that moment.
+//! Review panels: the machine layer of one cut (events, hit groups, visual hits) as a clickable
+//! list, the annotations made from it with their inspector, and the patch/apply work — three
+//! dockable panels (`Review`, `Annotations`, `Patches & Apply`) over one shared [`State`].
+//! Clicking a row seeks the Program monitor to that moment, whichever panel shows it.
 //!
 //! The data comes from `afif-library`, which owns the manifest gate and the masking of restricted
 //! text; this panel only draws what that crate hands out. Loading runs on a worker thread and lands
@@ -146,14 +148,106 @@ struct Row {
     detail: String,
 }
 
-pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+/// The three review panels share one state; these are the panels whose focus routes undo here.
+pub(crate) fn owns_focus(kind: crate::dock::PanelKind) -> bool {
+    matches!(kind, crate::dock::PanelKind::Review | crate::dock::PanelKind::Annotations | crate::dock::PanelKind::PatchesApply)
+}
+
+fn frame(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, with_header: bool, body: impl FnOnce(&mut FilmcraftApp, &mut egui::Ui, &mut State)) {
     let mut state = std::mem::take(&mut app.ui.review_panel);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(6.0)));
     let ui = &mut child;
     poll(app, &mut state, ui.ctx());
-    header(app, ui, &mut state);
+    // The load status and waveform/shots controls live in the Review panel only; the other two
+    // polling here would repeat them in every panel.
+    if with_header {
+        header(app, ui, &mut state);
+    }
     body(app, ui, &mut state);
     app.ui.review_panel = state;
+}
+
+/// The Review panel: cut summary, the suggestion lists, and the creation footer.
+pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    frame(app, ui, rect, true, |app, ui, state| {
+        let Some(detail) = state.detail.clone() else {
+            no_cut(ui, state);
+            return;
+        };
+        ui.label(summary_line(&detail));
+        problems(&detail, ui);
+        let rows = rows(&detail, state.tab);
+        // The creation controls sit at the foot of the panel, outside the scroll area: selecting an
+        // annotation scrolls the inspector into view, and that must not push New annotation out of
+        // reach (the live check made exactly that click silently fail at the viewport edge). They
+        // are drawn bottom-up so they always hug the panel's foot: a bottom Panel's reservation
+        // lags layout changes and, in a short panel, left the Make row painted under the list.
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            new_annotation(app, ui, state);
+            make_button(app, ui, state, &rows);
+        });
+        egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
+            tab_bar(app, ui, state, &detail);
+            list(app, ui, state, &rows);
+            if detail.peaks.is_none() {
+                peaks_note(app, ui);
+            }
+            if state.shots_stale {
+                ui.label(egui::RichText::new(tl!("Shots are stale: the preview video changed since the scan. Detect them again.")).color(app.tokens.text_dim));
+            } else if state.shots.is_empty() {
+                ui.label(egui::RichText::new(tl!("No shot boundaries: review/preview/shots.json is missing or lists none.")).color(app.tokens.text_dim));
+            }
+        });
+    });
+}
+
+/// The Annotations panel: the annotation list and the selected annotation's inspector.
+pub fn show_annotations(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    frame(app, ui, rect, false, |app, ui, state| {
+        if state.detail.is_none() {
+            no_cut(ui, state);
+            return;
+        }
+        egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
+            annotation_list(app, ui, state);
+            inspector(app, ui, state);
+        });
+    });
+}
+
+/// The Patches & Apply panel: patch/clip exports and results, the apply plan and profile.
+pub fn show_patches_apply(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    frame(app, ui, rect, false, |app, ui, state| {
+        if state.detail.is_none() {
+            no_cut(ui, state);
+            return;
+        }
+        egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
+            patches_section(app, ui, state);
+            apply_section(app, ui, state);
+            export_section(app, ui, state);
+        });
+    });
+}
+
+fn no_cut(ui: &mut egui::Ui, state: &State) {
+    if !state.loading {
+        ui.label("No cut open. Paste a cut folder above and press Open.");
+    }
+}
+
+fn problems(detail: &CutDetail, ui: &mut egui::Ui) {
+    if !detail.problems.is_empty() {
+        ui.collapsing(format!("{} problems", detail.problems.len()), |ui| {
+            for p in &detail.problems {
+                ui.label(p);
+            }
+        });
+    }
+}
+
+fn peaks_note(app: &FilmcraftApp, ui: &mut egui::Ui) {
+    ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
 }
 
 /// Takes a finished load out of the slot. While one is running, asks for another frame.
@@ -568,50 +662,6 @@ fn shots_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) 
             }
         }
     }
-}
-
-fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
-    let Some(detail) = state.detail.clone() else {
-        if !state.loading {
-            ui.label("No cut open. Paste a cut folder above and press Open.");
-        }
-        return;
-    };
-    ui.label(summary_line(&detail));
-    if !detail.problems.is_empty() {
-        ui.collapsing(format!("{} problems", detail.problems.len()), |ui| {
-            for p in &detail.problems {
-                ui.label(p);
-            }
-        });
-    }
-    let rows = rows(&detail, state.tab);
-    // The creation controls sit at the foot of the panel, outside the scroll area: selecting an
-    // annotation scrolls the inspector into view, and that must not push New annotation out of
-    // reach (the live check made exactly that click silently fail at the viewport edge).
-    egui::Panel::bottom("review.annotationTools").frame(egui::Frame::NONE).show(ui, |ui| {
-        make_button(app, ui, state, &rows);
-        new_annotation(app, ui, state);
-    });
-    // Everything else lives in one scroll area: at a small dock size the suggestion list, the
-    // annotation list and the inspector are all reachable without resizing the panel.
-    egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
-        tab_bar(app, ui, state, &detail);
-        list(app, ui, state, &rows);
-        annotation_list(app, ui, state);
-        inspector(app, ui, state);
-        patches_section(app, ui, state);
-        apply_section(app, ui, state);
-        export_section(app, ui, state);
-        if detail.peaks.is_none() {
-            ui.label(egui::RichText::new(tl!("No waveform: review/preview/peaks.json is missing.")).color(app.tokens.text_dim));
-        }
-        if state.shots_stale {
-            ui.label(egui::RichText::new(tl!("Shots are stale: the preview video changed since the scan. Detect them again.")).color(app.tokens.text_dim));
-        } else if state.shots.is_empty() {
-            ui.label(egui::RichText::new(tl!("No shot boundaries: review/preview/shots.json is missing or lists none.")).color(app.tokens.text_dim));
-        }
-    });
 }
 
 /// The smallest way to create and step back through annotations: buttons pinned below the list, so

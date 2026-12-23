@@ -45,12 +45,16 @@ pub enum PanelKind {
     ProjectNotes,
     /// Warncraft: the machine layer of one cut (events, hits, visual hits) as a clickable list.
     Review,
+    /// Warncraft: the annotation list and its inspector (`panels::review` state, shared).
+    Annotations,
+    /// Warncraft: patch/clip exports, their results, and the Apply plan (`panels::review` state).
+    PatchesApply,
     /// Warncraft: WC17 — the Library page over the scanned library root (the old Import screen).
     Library,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 31] = [
+    pub const ALL: [PanelKind; 33] = [
         PanelKind::Project,
         PanelKind::MediaBrowser,
         PanelKind::Libraries,
@@ -81,6 +85,8 @@ impl PanelKind {
         PanelKind::Timecode,
         PanelKind::ProjectNotes,
         PanelKind::Review,
+        PanelKind::Annotations,
+        PanelKind::PatchesApply,
         PanelKind::Library,
     ];
     pub fn title(self) -> &'static str {
@@ -115,6 +121,8 @@ impl PanelKind {
             PanelKind::Timecode => "Timecode",
             PanelKind::ProjectNotes => "Project Notes",
             PanelKind::Review => "Review",
+            PanelKind::Annotations => "Annotations",
+            PanelKind::PatchesApply => "Patches & Apply",
             PanelKind::Library => "Library",
         }
     }
@@ -695,7 +703,17 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             ),
             hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
         ),
-        // Editing (default), Learning, Review — Premiere 26 factory layout:
+        // Review (Warncraft): Project | Program | the three review panels stacked; Timeline below.
+        "Review" => vsplit(
+            Ratio(0.62),
+            hsplit(
+                Ratio(0.7),
+                hsplit(Ratio(0.55), tabs(&[Project, MediaBrowser, Info, History], 0), tabs(&[Program], 0)),
+                vsplit(Ratio(0.42), tabs(&[Review], 0), vsplit(Ratio(0.55), tabs(&[Annotations], 0), tabs(&[PatchesApply], 0))),
+            ),
+            bottom_editing(),
+        ),
+        // Editing (default), Learning — Premiere 26 factory layout:
         // top: Source group | Program | Properties; bottom: Project group | Tools | Timeline | Meters.
         _ => vsplit(
             Ratio(0.57),

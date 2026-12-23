@@ -980,6 +980,38 @@ returned audio off by default with a per-import toggle, span = selected annotati
   snapping small, so the export was driven by command.) Stage 2 — driving `edit_cli.py` from
   Warncraft — stays parked.
 
+## 39. Three review panels: Review, Annotations, Patches & Apply (2026-12-23)
+
+The single Review panel had grown into one long scroll column doing five jobs. It is now three
+dockable panels over the same shared `review_panel` state (W26) — every automation id unchanged,
+undo routing (W7) extended to all three via `review::owns_focus`:
+
+- **W26 (ontologies):** `Review` keeps cut status + the suggestion lists + the pinned creation
+  footer (Make annotation / topic / New annotation). `Annotations` carries the annotation list
+  and the full Inspector. `PatchesApply` ("Patches & Apply") carries rectangle tools, both
+  exports, the job list, the apply plan/profile, and classification export. Each panel is a thin
+  entry point over one `frame()` helper: take state → poll the load → (Review only) the
+  waveform/shots header → body → put state back. Polling in all three matters — a load started
+  from Library completes whichever panel is drawn.
+- **Workspace:** the built-in **Review** workspace now actually docks the three panels stacked
+  in the right column (Project | Program | Review/Annotations/Patches & Apply over the Timeline),
+  instead of falling through to the Editing default where Review wasn't even present. Saved
+  custom workspaces are untouched; old layouts naming `Review` still load.
+- **Narrow-panel footer fix (real bug the split exposed):** at ~190px tall, the bottom-Panel
+  footer's first row (Make annotation) was painted *under* the scroll area — clicks landed on
+  the list row behind it. The footer is now drawn with a bottom-up layout so it always hugs the
+  panel foot, and both rows stay visible/clickable at any height worth having.
+- **Verified:** the `review_retime_ui` suite (16 tests) against the new layout — harness opens
+  the Review workspace so all three panels are front-facing; the click helper scrolls within the
+  owning panel (by id prefix) in small steps. `review_band_gate_ui` (2), `workspaces_ui` (7) and
+  the dock suites pass. Full ui-egui lib 415 passed, integration 883 passed / 8 ignored, clippy
+  `-D warnings` and fmt clean.
+- **Live check (2026-12-23)** on a throwaway reflink copy (deleted after; `work/` untouched at 5
+  annotations): the Review workspace laid out the three panels stacked at right (screenshot
+  reviewed); selecting an annotation in Annotations and clicking Inspector `t3` retiered it 1→3
+  in the file; Center-half in Patches & Apply set the preset rectangle.
+
+
 
 
 
