@@ -301,8 +301,11 @@ pub fn poll_process(app: &mut FilmcraftApp) {
     }
 }
 
-/// Start processing one pending cut through the engine command.
-fn start_process(app: &mut FilmcraftApp, draft: &ProcessDraft) {
+/// Start processing one pending cut through the engine command. The caller holds the draft (the
+/// dialog takes it out of state while drawing), so a refusal's error is returned here and written
+/// back into that draft — writing into `app.ui.library.process_dialog` instead would find the
+/// slot empty mid-dialog and the refusal would vanish with the dialog.
+fn start_process(app: &mut FilmcraftApp, draft: &ProcessDraft) -> Result<(), String> {
     let mut params = serde_json::json!({"cutDir": draft.cut, "stages": draft.stages()});
     if !draft.language.trim().is_empty() {
         params["language"] = serde_json::json!(draft.language.trim());
@@ -310,14 +313,7 @@ fn start_process(app: &mut FilmcraftApp, draft: &ProcessDraft) {
     if !draft.srt.trim().is_empty() {
         params["srtPath"] = serde_json::json!(draft.srt.trim());
     }
-    match app.session.execute("review.processCut", params) {
-        Ok(_) => app.ui.library.process_dialog = None,
-        Err(e) => {
-            if let Some(d) = app.ui.library.process_dialog.as_mut() {
-                d.error = e.to_string();
-            }
-        }
-    }
+    app.session.execute("review.processCut", params).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Whether a loaded cut makes the Edit and Export surfaces usable (WC17 tab gating).
@@ -665,8 +661,10 @@ fn process_dialog(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
         if draft.locate && !draft.rebuild {
             draft.error = "Locate needs a Rebuild first — tick Rebuild as well.".to_string();
         } else {
-            start_process(app, &draft);
-            close = app.ui.library.process_dialog.is_none();
+            match start_process(app, &draft) {
+                Ok(()) => close = true,
+                Err(e) => draft.error = e,
+            }
         }
     }
     app.ui.library.process_dialog = if close { None } else { Some(draft) };

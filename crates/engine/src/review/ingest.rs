@@ -273,12 +273,32 @@ fn run_pipeline(plan: PipelinePlan, job: PipelineJob, started: Instant) {
     if let Some(srt) = &srt {
         cmd.arg(format!("--srt={}", srt.display()));
     }
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return finish(&job, started, Some(false), None, format!("pipeline.py could not start: {e}")),
     };
     let stdout = child.stdout.take();
+    // stderr is read to the end on its own thread: a pipeline that dies before speaking the
+    // JSON protocol (a lock it cannot create, a bad plan) explains itself only there, and the
+    // progress message carries its tail instead of a bare "exited (1)".
+    let stderr = child.stderr.take();
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    let stderr_handle = {
+        let tail = Arc::clone(&stderr_tail);
+        std::thread::spawn(move || {
+            let Some(stderr) = stderr else { return };
+            let mut text = String::new();
+            for line in BufReader::new(stderr).lines().map_while(std::result::Result::ok) {
+                text.push_str(&line);
+                text.push('\n');
+                if text.len() > 8192 {
+                    text.drain(..text.len() - 4096);
+                }
+            }
+            *tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = text;
+        })
+    };
     *job.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
     let reader_state = Arc::clone(&job.state);
     let reader_cancel = Arc::clone(&job.cancel);
@@ -363,6 +383,8 @@ fn run_pipeline(plan: PipelinePlan, job: PipelineJob, started: Instant) {
     };
     let cancelled = job.cancel.load(Ordering::Relaxed);
     let _ = reader.join();
+    let _ = stderr_handle.join();
+    let stderr_text = stderr_tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).trim().to_string();
     {
         let mut slot = job.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *slot = None;
@@ -383,9 +405,14 @@ fn run_pipeline(plan: PipelinePlan, job: PipelineJob, started: Instant) {
             p.running = false;
             p.code = code;
             p.ok = Some(st.success() || code == Some(2));
-            if p.message.is_empty() {
+            if p.message.is_empty() || p.message == "Starting…" {
                 p.message = if st.success() {
                     "Pipeline finished.".to_string()
+                } else if !stderr_text.is_empty() {
+                    let tail: Vec<&str> = stderr_text.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
+                    let mut tail: Vec<&str> = tail.into_iter().rev().collect();
+                    tail.reverse();
+                    format!("pipeline.py exited ({}): {}", code.map_or_else(|| "?".to_string(), |c| c.to_string()), tail.join(" | "))
                 } else {
                     format!("pipeline.py exited ({})", code.map_or_else(|| "?".to_string(), |c| c.to_string()))
                 };

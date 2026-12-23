@@ -1046,6 +1046,15 @@ into Processed on completion):
   Process… button, and the Process dialog showed the full default stage set. A real pipeline run
   was deliberately not launched live (GPU minutes for a fake clip); start/cancel/progress are
   covered by the engine job shape shared with peaks/shots and the UI test's dialog flow.
+- **Fix (2026-12-23, owner report "Start processing does nothing"):** two defects made failures
+  silent. (1) The pipeline child's stderr was nulled on spawn, so a pipeline that died before
+  speaking JSON (the real case: `PermissionError` creating `<cut>/.pipeline.lock` because the
+  whole cut folder still carries November's `chmod -R a-w` — only `review/` was unlocked) left
+  the progress message at "Starting…" forever. The job now captures stderr on its own thread
+  and folds its tail into the failure message. (2) `start_process` wrote a refusal error into
+  `app.ui.library.process_dialog`, which the dialog had already `take()`n mid-frame, so refusals
+  vanished with the dialog. It now returns the error to the held draft, which stays open showing
+  it. Verified headlessly against the real cut: progress now reads the PermissionError tail.
 
 
 
