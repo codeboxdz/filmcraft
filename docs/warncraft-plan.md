@@ -1062,6 +1062,12 @@ into Processed on completion):
   cut → the caller's `libraryRoot` (the Library panel always sends its root), and the refusal
   names every folder tried. Verified headlessly against the real layout: the run starts and the
   pipeline's own plan check answers (a bare rebuild without ASR is refused, by design).
+- **Fix 3 (2026-12-23, "not found (looked in: ~/Videos/… ancestors)"):** when the
+  Library root itself was `~/Videos` and the pipeline lives in `~/Documents/test-vision`,
+  discovery had nowhere else to look. The Library header now has a persistent **Pipeline
+  folder** picker (saved in `library.json`, `WARNCRAFT_PIPELINE_ROOT` still overrides, **Auto**
+  clears it back to discovery), sent as `pipelineRoot` on every process start. The saved
+  round-trip is covered by the Library UI test.
 
 
 

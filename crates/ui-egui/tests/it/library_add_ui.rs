@@ -27,6 +27,7 @@ fn add_episode_dialog_ingests_a_linked_pending_cut() {
     d.ok("engine.execute", json!({"command": "mode.library", "params": {}}));
     d.frames(8);
     assert!(d.has("library.addEpisode"), "the Library offers Add episode");
+    assert!(d.has("library.pipelineChange"), "the Library offers a Pipeline folder picker");
     d.click("library.addEpisode");
     d.frames(3);
     assert!(d.has("library.add.title"), "the dialog opens with a title field");
@@ -53,6 +54,15 @@ fn add_episode_dialog_ingests_a_linked_pending_cut() {
     assert!(d.has("library.process.submit"), "the Process dialog opens");
     let stages = d.app().ui.library.process_dialog.as_ref().expect("process draft").stages();
     assert_eq!(stages, ["asr", "rebuild", "locate", "rebuild", "vision"], "the full default sequence is preselected");
+
+    // The remembered pipeline folder survives a state round-trip (saved beside preferences.json).
+    let pipe_root = scratch("pipe");
+    d.app().ui.library.pipeline_root = pipe_root.to_string_lossy().into_owned();
+    let saved = d.app().ui.library.save(&root.join("library.json")).is_ok();
+    assert!(saved);
+    let restored = filmcraft_ui_egui::panels::library::LibraryState::load(&root.join("library.json"));
+    assert_eq!(restored.pipeline_root, pipe_root.to_string_lossy());
+    assert_eq!(restored.effective_pipeline_root(), pipe_root.to_string_lossy());
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&source);

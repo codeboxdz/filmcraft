@@ -28,6 +28,9 @@ pub const LIBRARY_FILE: &str = "library.json";
 /// The library root override: wins over the saved value and Warnwatch's setting when set.
 pub const ROOT_OVERRIDE_ENV: &str = "WARNCRAFT_LIBRARY_ROOT";
 
+/// The pipeline folder override: wins over the saved pipeline folder when set.
+pub const PIPELINE_ROOT_ENV: &str = "WARNCRAFT_PIPELINE_ROOT";
+
 const CARD_H: f32 = 76.0;
 const PENDING_H: f32 = 60.0;
 
@@ -109,6 +112,9 @@ impl ProcessDraft {
 pub struct LibraryState {
     /// The library root (folder with one folder per cut). Empty until the user picks one.
     pub root: String,
+    /// The folder holding `pipeline.py` and its `.venv`, when it differs from the library root
+    /// (episodes are often stored elsewhere, e.g. `~/Videos` vs `~/Documents/test-vision`).
+    pub pipeline_root: String,
     /// The Pipeline view on screen: `processed`, `unprocessed` or `rerun`.
     pub view: String,
     /// The cut the user picked last, for the card highlight (the load itself goes through the
@@ -157,6 +163,15 @@ impl LibraryState {
             return remembered.to_string();
         }
         warnwatch_root().unwrap_or_default()
+    }
+
+    /// The pipeline folder to process with: the env override, else the remembered one. Empty
+    /// means "discover it" (the cut's ancestors, then the library root).
+    pub fn effective_pipeline_root(&self) -> String {
+        if let Some(over) = env_root(PIPELINE_ROOT_ENV) {
+            return over;
+        }
+        self.pipeline_root.trim().to_string()
     }
 
     /// Read the remembered state. An absent or unreadable file is the default state, never an
@@ -228,6 +243,12 @@ pub fn save_state(app: &FilmcraftApp) {
 pub fn set_root(app: &mut FilmcraftApp, root: &str) {
     app.ui.library.root = root.trim().to_string();
     app.ui.library.scanned = false;
+    save_state(app);
+}
+
+/// Remember the pipeline folder (empty clears it back to discovery) and save it at once.
+pub fn set_pipeline_root(app: &mut FilmcraftApp, root: &str) {
+    app.ui.library.pipeline_root = root.trim().to_string();
     save_state(app);
 }
 
@@ -306,10 +327,14 @@ pub fn poll_process(app: &mut FilmcraftApp) {
 /// back into that draft — writing into `app.ui.library.process_dialog` instead would find the
 /// slot empty mid-dialog and the refusal would vanish with the dialog.
 fn start_process(app: &mut FilmcraftApp, draft: &ProcessDraft) -> Result<(), String> {
-    // The library root is where pipeline.py usually lives; passing it lets a cut stored
-    // elsewhere (~/Videos) still find the pipeline without a separate setting.
+    // The remembered pipeline folder (and, as a fallback, the library root) let a cut stored
+    // elsewhere (~/Videos) find a pipeline.py that lives in its own folder.
     let root = app.ui.library.effective_root();
     let mut params = serde_json::json!({"cutDir": draft.cut, "stages": draft.stages(), "libraryRoot": root});
+    let pipeline_root = app.ui.library.effective_pipeline_root();
+    if !pipeline_root.is_empty() {
+        params["pipelineRoot"] = serde_json::json!(pipeline_root);
+    }
     if !draft.language.trim().is_empty() {
         params["language"] = serde_json::json!(draft.language.trim());
     }
@@ -401,6 +426,37 @@ fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
         app.auto.add_response("library.addEpisode", &add, tl!("Add episode"));
         if add.clicked() {
             app.ui.library.add_dialog = Some(AddEpisodeDraft::new());
+        }
+    });
+    // The folder holding pipeline.py, when it is not the library root (episodes stored in
+    // ~/Videos while the pipeline lives in ~/Documents/test-vision). Saved like the root;
+    // empty means discovery (cut ancestors, then the library root).
+    ui.horizontal(|ui| {
+        let pipeline = app.ui.library.effective_pipeline_root();
+        let shown = if pipeline.is_empty() { "Pipeline folder: auto".to_string() } else { format!("Pipeline folder: {pipeline}") };
+        let shown_resp = ui.label(egui::RichText::new(&shown).color(app.tokens.text_dim));
+        app.auto.add_response("library.pipelineRoot", &shown_resp, &shown);
+        let change = ui.add(egui::Button::new(tl!("Pipeline folder…")));
+        app.auto.add_response("library.pipelineChange", &change, tl!("Pipeline folder"));
+        if change.clicked() {
+            let at = (!pipeline.is_empty()).then_some(pipeline.clone());
+            let opened = app.pick(FileDialog::Folder { at }, |app, paths| {
+                if let Some(first) = paths.first() {
+                    // Saved now, like the library root, so a restart keeps it.
+                    set_pipeline_root(app, first);
+                }
+                Ok(serde_json::Value::Null)
+            });
+            if opened.is_err() {
+                app.ui.library.error = "The folder picker could not be opened.".to_string();
+            }
+        }
+        if !pipeline.is_empty() {
+            let clear = ui.button(tl!("Auto"));
+            app.auto.add_response("library.pipelineAuto", &clear, tl!("Discover the pipeline folder automatically"));
+            if clear.clicked() {
+                set_pipeline_root(app, "");
+            }
         }
     });
     // The write guard will refuse this library's review writes: say so here, not when a save fails.
