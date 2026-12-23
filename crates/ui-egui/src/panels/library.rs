@@ -306,7 +306,10 @@ pub fn poll_process(app: &mut FilmcraftApp) {
 /// back into that draft — writing into `app.ui.library.process_dialog` instead would find the
 /// slot empty mid-dialog and the refusal would vanish with the dialog.
 fn start_process(app: &mut FilmcraftApp, draft: &ProcessDraft) -> Result<(), String> {
-    let mut params = serde_json::json!({"cutDir": draft.cut, "stages": draft.stages()});
+    // The library root is where pipeline.py usually lives; passing it lets a cut stored
+    // elsewhere (~/Videos) still find the pipeline without a separate setting.
+    let root = app.ui.library.effective_root();
+    let mut params = serde_json::json!({"cutDir": draft.cut, "stages": draft.stages(), "libraryRoot": root});
     if !draft.language.trim().is_empty() {
         params["language"] = serde_json::json!(draft.language.trim());
     }

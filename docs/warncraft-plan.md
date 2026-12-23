@@ -1055,6 +1055,13 @@ into Processed on completion):
   `app.ui.library.process_dialog`, which the dialog had already `take()`n mid-frame, so refusals
   vanished with the dialog. It now returns the error to the held draft, which stays open showing
   it. Verified headlessly against the real cut: progress now reads the PermissionError tail.
+- **Fix 2 (2026-12-23, "pipeline.py not found under ~/Videos/…"):** pipeline discovery assumed
+  `pipeline.py` beside the cut's parent. Cuts added outside the pipeline folder (the owner's
+  `~/Videos` episodes vs the pipeline in `~/Documents/test-vision`) were refused before starting.
+  Discovery is now: explicit `pipelineRoot` param → `WARNCRAFT_PIPELINE_ROOT` → ancestors of the
+  cut → the caller's `libraryRoot` (the Library panel always sends its root), and the refusal
+  names every folder tried. Verified headlessly against the real layout: the run starts and the
+  pipeline's own plan check answers (a bare rebuild without ASR is refused, by design).
 
 
 

@@ -4409,7 +4409,7 @@ fn build() -> Vec<CommandSpec> {
         "Process Cut",
         [],
         None,
-        r#"{"cutDir":path,"stages":[str]?,"language":str?,"srtPath":path?}"#,
+        r#"{"cutDir":path,"stages":[str]?,"language":str?,"srtPath":path?,"pipelineRoot":path?,"libraryRoot":path?}"#,
         always,
         crate::review::ingest::process_cut
     ));

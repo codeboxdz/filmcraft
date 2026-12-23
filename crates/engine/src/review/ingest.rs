@@ -207,12 +207,42 @@ pub(crate) fn add_episode(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-fn pipeline_root(cut: &Path) -> std::result::Result<PathBuf, String> {
-    let root = cut.parent().ok_or_else(|| format!("{}: no parent directory", cut.display()))?;
-    if !root.join("pipeline.py").is_file() {
-        return Err(format!("pipeline.py not found under {}", root.display()));
+/// Find the folder holding `pipeline.py`: an explicit `pipelineRoot` parameter, else
+/// `WARNCRAFT_PIPELINE_ROOT`, else walked up from the cut (its parent is the usual library
+/// root), else the caller's `libraryRoot`. A cut need not live beside the pipeline — episodes
+/// added under `~/Videos` while the pipeline stays in `~/Documents/test-vision` are the norm.
+fn pipeline_root(cut: &Path, p: &Value) -> std::result::Result<PathBuf, String> {
+    let mut tried: Vec<PathBuf> = Vec::new();
+    let mut consider = |candidate: Option<PathBuf>| -> Option<PathBuf> {
+        let dir = candidate?;
+        if tried.contains(&dir) {
+            return None;
+        }
+        tried.push(dir.clone());
+        dir.join("pipeline.py").is_file().then_some(dir)
+    };
+    if let Some(found) = consider(p.get("pipelineRoot").and_then(Value::as_str).map(PathBuf::from)) {
+        return Ok(found);
     }
-    Ok(root.to_path_buf())
+    if let Some(env) = std::env::var_os("WARNCRAFT_PIPELINE_ROOT").filter(|v| !v.is_empty())
+        && let Some(found) = consider(Some(PathBuf::from(env)))
+    {
+        return Ok(found);
+    }
+    let mut dir = cut.parent().map(Path::to_path_buf);
+    while let Some(d) = dir {
+        if let Some(found) = consider(Some(d.clone())) {
+            return Ok(found);
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    if let Some(found) = consider(p.get("libraryRoot").and_then(Value::as_str).map(PathBuf::from)) {
+        return Ok(found);
+    }
+    Err(format!(
+        "pipeline.py not found (looked in: {}); pass pipelineRoot, set WARNCRAFT_PIPELINE_ROOT, or keep the cut under the pipeline folder",
+        tried.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")
+    ))
 }
 
 fn venv_python(root: &Path) -> std::result::Result<PathBuf, String> {
@@ -441,7 +471,7 @@ pub(crate) fn process_cut(s: &mut Session, p: &Value) -> Result<Value> {
     if !inside_write_root(s, &cut) {
         return Err(bad(CMD, format!("write refused: {} is outside the automation write root", cut.display())));
     }
-    let root = pipeline_root(&cut).map_err(|e| bad(CMD, e))?;
+    let root = pipeline_root(&cut, p).map_err(|e| bad(CMD, e))?;
     let py = venv_python(&root).map_err(|e| bad(CMD, e))?;
     let stages = parse_stages(p, CMD)?;
     let language = p.get("language").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()).map(str::to_string);
@@ -549,6 +579,32 @@ mod tests {
         assert!(again.is_err(), "{again:?}");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&source_dir);
+    }
+
+    #[test]
+    fn pipeline_root_is_found_via_library_root_when_the_cut_lives_elsewhere() {
+        // The pipeline folder and the cut's parent are different trees (~/Documents/test-vision
+        // vs ~/Videos): discovery falls back to the explicit libraryRoot parameter.
+        let pipe_root = scratch("pipe");
+        std::fs::write(pipe_root.join("pipeline.py"), b"# pipeline\n").unwrap();
+        let videos = scratch("videos");
+        let cut = videos.join("ep01");
+        std::fs::create_dir_all(&cut).unwrap();
+        assert_eq!(pipeline_root(&cut, &json!({"libraryRoot": pipe_root.to_str().unwrap()})).unwrap(), pipe_root);
+        // An explicit pipelineRoot wins over the library root.
+        let other = scratch("pipe2");
+        std::fs::write(other.join("pipeline.py"), b"# pipeline\n").unwrap();
+        assert_eq!(pipeline_root(&cut, &json!({"libraryRoot": pipe_root.to_str().unwrap(), "pipelineRoot": other.to_str().unwrap()})).unwrap(), other);
+        // And a cut directly under the pipeline folder still resolves the old way.
+        let beside = pipe_root.join("ep02");
+        std::fs::create_dir_all(&beside).unwrap();
+        assert_eq!(pipeline_root(&beside, &json!({})).unwrap(), pipe_root);
+        // Nothing found names every place that was tried.
+        let err = pipeline_root(&cut, &json!({})).unwrap_err();
+        assert!(err.contains("pipeline.py not found") && err.contains("WARNCRAFT_PIPELINE_ROOT"), "{err}");
+        let _ = std::fs::remove_dir_all(&pipe_root);
+        let _ = std::fs::remove_dir_all(&other);
+        let _ = std::fs::remove_dir_all(&videos);
     }
 
     #[test]
