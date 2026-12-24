@@ -1068,6 +1068,16 @@ into Processed on completion):
   folder** picker (saved in `library.json`, `WARNCRAFT_PIPELINE_ROOT` still overrides, **Auto**
   clears it back to discovery), sent as `pipelineRoot` on every process start. The saved
   round-trip is covered by the Library UI test.
+- **Fix 4 (2026-12-24, "This cut has no preview video"):** processing finished but the cut
+  couldn't play or seek: `pipeline.py` never writes `review/preview/proxy.mp4` (S01E04's was made
+  by hand), and Review's list clicks need it. After a successful pipeline run the job now encodes
+  the proxy itself — H.264 CRF 18 + AAC, square pixels, native frame rate, matching S01E04's
+  shape — then folds peaks with the waveform runner, both cancellable via the job's cancel.
+  Non-fatal by design: a proxy failure warns in the progress line while the derived data stays
+  complete and reviewable (just not seekable). A new engine test drives it on a synthetic clip
+  (skipped without ffmpeg). Note the owner's S01E01 is also nested one level too deep (Library
+  root was the episode folder itself, so the processed cut landed inside it); guidance only, no
+  auto-fix, per owner decision.
 
 
 

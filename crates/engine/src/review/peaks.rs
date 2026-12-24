@@ -222,6 +222,16 @@ pub fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"started": true, "bins": (duration * 10.0).ceil().max(1.0) as usize}))
 }
 
+/// The proxy's duration in seconds, for a caller finishing a cut's preview set (ingest).
+pub(crate) fn peaks_probe_duration(proxy: &Path) -> std::result::Result<f64, String> {
+    probe(proxy, false)
+}
+
+/// Run the peaks fold synchronously on a caller-owned job state (ingest's proxy step).
+pub(crate) fn peaks_run(cut: PathBuf, duration: f64, job: PeaksJob, started: Instant) {
+    run(cut, duration, job, started)
+}
+
 pub fn progress(s: &Session) -> Value {
     let p = s.peaks_job.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     json!({

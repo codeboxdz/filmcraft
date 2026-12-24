@@ -17,6 +17,7 @@ pub mod peaks;
 pub mod shots;
 
 pub use peaks::PeaksJob;
+pub(crate) use peaks::{peaks_probe_duration, peaks_run};
 
 /// Most recently opened cuts kept as write roots; opening a 17th evicts the oldest.
 const MAX_REVIEW_WRITE_ROOTS: usize = 16;

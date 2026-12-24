@@ -271,6 +271,131 @@ fn parse_stages(p: &Value, cmd: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// After a successful pipeline run, make the cut playable: encode `review/preview/proxy.mp4`
+/// from the cut's own video when it is missing (the pipeline never writes one; S01E04's was
+/// made by hand). The proxy matches S01E04's shape: H.264 CRF 18, AAC, sequence-size frame —
+/// here the source's own size at square pixels, native frame rate — then peaks via the same
+/// ffmpeg fold the Waveform button uses. Progress rides the pipeline job's message; cancel
+/// kills the encode like the pipeline child. A proxy failure warns but does not fail the run:
+/// the derived data is already written and reviewable, just not seekable.
+fn generate_proxy(cut: &Path, job: &PipelineJob, started: Instant) -> Option<String> {
+    let preview = cut.join("review").join("preview");
+    let proxy = preview.join("proxy.mp4");
+    if proxy.is_file() {
+        return None;
+    }
+    let video = afif_library::scan::find_video(cut)?.display_string();
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-nostdin", "-y", "-i"]).arg(&video);
+    cmd.args([
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-preset",
+        "medium",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:2",
+        "-nostats",
+    ]);
+    if let Err(e) = std::fs::create_dir_all(&preview) {
+        return Some(format!("preview proxy: cannot create {}: {e}", preview.display()));
+    }
+    cmd.arg(&proxy);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return Some(format!("preview proxy: ffmpeg could not start: {e}")),
+    };
+    let stderr = child.stderr.take();
+    let tail = Arc::new(Mutex::new(String::new()));
+    let tail2 = Arc::clone(&tail);
+    let stderr_handle = std::thread::spawn(move || {
+        let Some(stderr) = stderr else { return };
+        let mut text = String::new();
+        let mut last_pct = 0.0f64;
+        for line in BufReader::new(stderr).lines().map_while(std::result::Result::ok) {
+            if let Some(us) = line.strip_prefix("out_time_ms=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                last_pct = us;
+            } else if !line.contains('=') || line.contains(' ') {
+                text.push_str(&line);
+                text.push('\n');
+                if text.len() > 8192 {
+                    text.drain(..text.len() - 4096);
+                }
+            }
+        }
+        let _ = last_pct;
+        *tail2.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = text;
+    });
+    *job.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
+    let status = loop {
+        {
+            let mut slot = job.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match slot.as_mut() {
+                Some(ch) => match ch.try_wait() {
+                    Ok(Some(st)) => break Ok(st),
+                    Ok(None) => {}
+                    Err(e) => break Err(e),
+                },
+                None => break Ok(std::process::ExitStatus::default()),
+            }
+        }
+        if job.cancel.load(Ordering::Relaxed) {
+            let mut slot = job.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(ch) = slot.as_mut() {
+                let _ = ch.kill();
+            }
+            break Ok(std::process::ExitStatus::default());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let _ = stderr_handle.join();
+    {
+        let mut slot = job.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = None;
+    }
+    if job.cancel.load(Ordering::Relaxed) {
+        let _ = std::fs::remove_file(&proxy);
+        return Some("cancelled while making the preview proxy".to_string());
+    }
+    match status {
+        Ok(st) if st.success() && proxy.is_file() => {}
+        Ok(st) => {
+            let text = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).trim().to_string();
+            let _ = std::fs::remove_file(&proxy);
+            let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+            return Some(format!("preview proxy failed ({}): {last}", st.code().map_or_else(|| "?".to_string(), |c| c.to_string())));
+        }
+        Err(e) => return Some(format!("preview proxy: waiting for ffmpeg failed: {e}")),
+    }
+    // Peaks, via the waveform job's own runner on a throwaway job state.
+    let _ = started;
+    let peaks_state = Arc::new(Mutex::new(Default::default()));
+    let peaks_job = crate::review::PeaksJob { state: Arc::clone(&peaks_state), cancel: Arc::clone(&job.cancel) };
+    let duration = crate::review::peaks_probe_duration(&proxy).unwrap_or(0.0);
+    if duration > 0.0 {
+        crate::review::peaks_run(cut.to_path_buf(), duration, peaks_job, Instant::now());
+        let state = peaks_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if state.ok == Some(false) {
+            return Some(format!("preview proxy made, but peaks failed: {}", state.message));
+        }
+    }
+    None
+}
+
 fn finish(job: &PipelineJob, started: Instant, ok: Option<bool>, code: Option<i64>, message: String) {
     let mut p = lock(job);
     p.running = false;
@@ -432,9 +557,32 @@ fn run_pipeline(plan: PipelinePlan, job: PipelineJob, started: Instant) {
     match status {
         Ok(st) => {
             let code = st.code().map(i64::from);
+            let succeeded = st.success() || code == Some(2);
+            if succeeded {
+                // The pipeline never writes a preview proxy; make one now so the finished cut
+                // actually plays and seeks. Non-fatal: the derived data is already complete.
+                p.stage = "preview proxy".to_string();
+                p.message = "Making the preview proxy…".to_string();
+                drop(p);
+                if let Some(warning) = generate_proxy(&cut, &job, started) {
+                    let mut p = lock(&job);
+                    p.message = format!("Pipeline finished, but the preview proxy needs attention: {warning}");
+                } else {
+                    let mut p = lock(&job);
+                    p.message = "Pipeline finished; preview proxy ready.".to_string();
+                }
+                let mut p = lock(&job);
+                p.running = false;
+                p.code = code;
+                p.ok = Some(true);
+                p.elapsed_ms = elapsed_ms(started);
+                p.finished_unseen = true;
+                p.pct = 100.0;
+                return;
+            }
             p.running = false;
             p.code = code;
-            p.ok = Some(st.success() || code == Some(2));
+            p.ok = Some(false);
             if p.message.is_empty() || p.message == "Starting…" {
                 p.message = if st.success() {
                     "Pipeline finished.".to_string()
@@ -605,6 +753,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&pipe_root);
         let _ = std::fs::remove_dir_all(&other);
         let _ = std::fs::remove_dir_all(&videos);
+    }
+
+    #[test]
+    fn generate_proxy_encodes_a_playable_proxy_and_peaks() {
+        let Some(ffmpeg) = filmcraft_testkit::ffmpeg_or_skip("proxy generation") else { return };
+        let root = scratch("proxy");
+        let cut = root.join("cut");
+        std::fs::create_dir_all(&cut).unwrap();
+        let video = cut.join("episode.mkv");
+        let ok = std::process::Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x180:rate=24:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&video)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "the synthetic source encoded");
+        let job = PipelineJob::default();
+        let warning = generate_proxy(&cut, &job, Instant::now());
+        assert!(warning.is_none(), "proxy generation warns nothing: {warning:?}");
+        let proxy = cut.join("review/preview/proxy.mp4");
+        assert!(proxy.is_file(), "proxy.mp4 was written");
+        assert!(cut.join("review/preview/peaks.json").is_file(), "peaks were generated from it");
+        // A second call is a no-op (the proxy already exists).
+        assert!(generate_proxy(&cut, &job, Instant::now()).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
