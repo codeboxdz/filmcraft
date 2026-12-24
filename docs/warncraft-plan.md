@@ -1078,6 +1078,13 @@ into Processed on completion):
   (skipped without ffmpeg). Note the owner's S01E01 is also nested one level too deep (Library
   root was the episode folder itself, so the processed cut landed inside it); guidance only, no
   auto-fix, per owner decision.
+- **Fix 5 (2026-12-24, "applyPlan: annotations.json not found, but I can see it in Edit"):** a
+  freshly processed cut has no `review/annotations.json` until the first annotation is made.
+  `review.annotations` tolerates that (empty store) but `review.applyPlan` hard-failed reading
+  it, so the Apply panel errored on exactly the cuts nobody has annotated yet — while Edit,
+  which reads `audio/derived/`, worked fine. A missing file now plans empty, matching the
+  store. Regression test `a_cut_without_annotations_file_plans_empty`; verified against the
+  owner's real S01E01 folder (empty plan instead of the error).
 
 
 

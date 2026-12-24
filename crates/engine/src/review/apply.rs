@@ -229,8 +229,13 @@ fn subtract_cuts(range: (i64, i64), cuts: &[(i64, i64)]) -> Vec<(i64, i64)> {
 fn approved_edits(cut: &Path, profile: &Profile) -> Result<Vec<PlanEdit>> {
     const CMD: &str = "review.applyPlan";
     let ann_path = cut.join("review/annotations.json");
-    let bytes = std::fs::read(&ann_path).map_err(|e| bad(CMD, format!("{}: {e}", ann_path.display())))?;
-    let file: AnnotationsFile = serde_json::from_slice(&bytes).map_err(|e| bad(CMD, format!("{}: {e}", ann_path.display())))?;
+    // A freshly processed cut has no annotations.json until the first annotation is made; that
+    // is an empty plan, not an error (the annotation store loads the same way).
+    let file: AnnotationsFile = match std::fs::read(&ann_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| bad(CMD, format!("{}: {e}", ann_path.display())))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => AnnotationsFile::empty(&cut.to_string_lossy(), 0),
+        Err(e) => return Err(bad(CMD, format!("{}: {e}", ann_path.display()))),
+    };
     let edits_path = cut.join("review/edits.json");
     let edits: EditsFile = match std::fs::read(&edits_path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| bad(CMD, format!("{}: {e}", edits_path.display())))?,
@@ -500,6 +505,21 @@ mod tests {
         let note = plan["notes"].as_array().unwrap().iter().find(|n| n["annotationId"] == "a1").unwrap();
         assert_eq!(note["absorbed"], "partly");
         assert_eq!(note["by"], json!(["a3"]));
+        cleanup(&cut);
+    }
+
+    #[test]
+    fn a_cut_without_annotations_file_plans_empty() {
+        // A freshly processed cut: review/ exists (the preview step made it) but no annotation
+        // has been made yet, so annotations.json was never written. That is an empty plan.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("warncraft-apply-fresh-{nanos}"));
+        let cut = root.join("cut");
+        std::fs::create_dir_all(cut.join("review")).unwrap();
+        let plan = build_plan(&cut, &Profile::default()).unwrap();
+        assert_eq!(plan["edits"], json!([]));
+        assert_eq!(plan["skips"], json!([]));
+        assert_eq!(plan["removedMs"], 0);
         cleanup(&cut);
     }
 
