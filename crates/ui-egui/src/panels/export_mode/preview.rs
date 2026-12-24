@@ -57,7 +57,7 @@ pub(crate) fn preview_command(app: &mut FilmcraftApp, command: &str, params: &Va
 }
 
 /// Render the export transport and bounded scrubber with stable automation IDs.
-fn preview_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+pub(super) fn preview_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     let Some((first, last)) = preview_bounds(app) else { return };
     let rate = app.session.sequence_rate();
     let frame = rate.frame_at(app.session.playhead());
@@ -102,15 +102,12 @@ fn preview_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     });
     ui.add_space(4.0);
 }
-pub(super) fn preview_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, seq_id: filmcraft_engine::project::ItemId) {
+/// Paint the output-aspect preview frame into `pic`: the texture the settings column and the
+/// Player both show, with the same out-of-range stand-in refusal. Registers `export.preview`.
+pub(super) fn preview_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, seq_id: filmcraft_engine::project::ItemId) {
     let t = app.tokens;
-    let mut reg = Reg::default();
     let Some(q) = app.session.active_sequence().cloned() else { return };
     let rate = q.settings.frame_rate;
-    // preview (aspect of the output frame)
-    let r = app.ui.export.settings.resolve(q.settings.width, q.settings.height, rate, q.settings.sample_rate);
-    let pv_area = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(rect.width() - 28.0, (rect.height() * 0.42).max(160.0)));
-    let pic = crate::panels::monitor::fit(pv_area, r.width as f32, r.height as f32);
     ui.painter().rect_filled(pic, 0.0, Color32::BLACK);
     if app.ui.export.settings.has_video() {
         let frame = rate.frame_at(app.session.playhead());
@@ -160,7 +157,19 @@ pub(super) fn preview_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Re
         app.playback.preroll_ready = true;
         ui.painter().text(pic.center(), Align2::CENTER_CENTER, tl!("Audio only"), Tokens::ui(13.0), t.text_dim);
     }
-    reg.add("export.preview", pic, "Preview");
+    app.auto.add("export.preview", pic, "Preview");
+}
+
+pub(super) fn preview_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, seq_id: filmcraft_engine::project::ItemId) {
+    let t = app.tokens;
+    let mut reg = Reg::default();
+    let Some(q) = app.session.active_sequence().cloned() else { return };
+    let rate = q.settings.frame_rate;
+    // preview (aspect of the output frame)
+    let r = app.ui.export.settings.resolve(q.settings.width, q.settings.height, rate, q.settings.sample_rate);
+    let pv_area = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(rect.width() - 28.0, (rect.height() * 0.42).max(160.0)));
+    let pic = crate::panels::monitor::fit(pv_area, r.width as f32, r.height as f32);
+    preview_picture(app, ui, pic, seq_id);
     let busy = is_export_busy(app);
     let active_job = active_export_job(app);
     let queue_active = app.session.export_queue.is_active();

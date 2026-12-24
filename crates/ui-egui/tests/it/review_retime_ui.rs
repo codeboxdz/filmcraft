@@ -691,6 +691,49 @@ fn apply_toggle_stores_the_plan_and_lists_its_rows() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// The Player view inside Export shows the same plan the Apply panel resolved — merged bands
+/// over the mini timeline, totals and rules in the sidebar — and its Apply profile toggle is
+/// the panel's: on stores the engine plan for playback.
+#[test]
+fn export_player_view_shows_the_plan_bands_and_applies_on_toggle() {
+    let cut = scratch_cut();
+    let ann = |id: &str, slug: &str, tier: u64, span: [i64; 2]| {
+        serde_json::json!({"id": id, "cut": "cut", "span_ms": span, "topic": {"slug": slug, "tier": tier},
+                           "state": "validated", "created_ms": 1, "updated_ms": 1})
+    };
+    let ann_path = cut.join("review/annotations.json");
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&ann_path).unwrap()).unwrap();
+    file["annotations"] = serde_json::json!([
+        ann("a1", "language.profanity", 2, [1_000, 9_000]),
+        ann("a2", "sex.nudity", 4, [2_000, 4_000]),
+        ann("a3", "violence.fighting", 1, [5_000, 6_000]),
+    ]);
+    std::fs::write(&ann_path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    d.ok("ui.set", serde_json::json!({"mode": "export", "export": {"view": "player"}}));
+    d.frames(4);
+    for id in [
+        "export.player.band.skip.0",
+        "export.player.band.mute.0",
+        "export.player.band.mute.1",
+        "export.player.summary",
+        "export.player.timeline",
+        "export.player.rule.0",
+        "export.player.applyToggle",
+    ] {
+        assert!(d.has(id), "player shows {id}");
+    }
+    assert!(!d.has("export.player.noCut"), "a cut is open, so the bands replace the empty state");
+
+    d.click("export.player.applyToggle");
+    d.frames(3);
+    assert!(d.harness.state().session.review_apply.is_some(), "the Player toggle stores the plan for playback");
+    assert!(d.harness.state().ui.review_panel.apply_on);
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// The Inspector's tier buttons retier the selected annotation through `review.updateAnnotation`.
 #[test]
 fn inspector_tier_buttons_retier_the_annotation() {

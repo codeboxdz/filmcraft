@@ -634,3 +634,33 @@ fn the_export_range_follows_the_sequence_marks() {
     d.frames(2);
     assert_eq!(d.app().ui.export.range, "inOut");
 }
+
+/// The Player view inside Export: switching replaces the three settings columns with the
+/// expanded preview, transport, plan bands and mini timeline; switching back restores them.
+/// The view is export state, so `ui.set` / `ui.inspect` carry it like any other export field.
+#[test]
+fn export_player_view_replaces_the_settings_columns_and_back() {
+    let mut d = Driver::new("player-view");
+    d.ok("ui.set", json!({"mode": "export"}));
+    d.frames(3);
+    assert!(d.has("export.viewPlayer"), "the view switch is on the Export page");
+    assert!(d.has("export.viewSettings"));
+    assert!(d.has("export.format"), "settings view by default");
+    assert_eq!(d.app().ui.export.view, "settings");
+
+    d.click("export.viewPlayer");
+    d.frames(3);
+    assert_eq!(d.app().ui.export.view, "player");
+    for id in ["export.preview", "export.preview.toggle", "export.player.timeline", "export.player.noCut", "export.button", "export.sendToQueue"] {
+        assert!(d.has(id), "player view shows {id}");
+    }
+    assert!(!d.has("export.format"), "the settings columns are replaced in the Player view");
+    d.snapshot("export-player");
+    let st = d.ok("ui.inspect", json!({}))["ui"]["export"].clone();
+    assert_eq!(st["view"], "player", "the view round-trips through inspect: {st}");
+
+    d.click("export.viewSettings");
+    d.frames(3);
+    assert_eq!(d.app().ui.export.view, "settings");
+    assert!(d.has("export.format"), "switching back restores the settings columns");
+}

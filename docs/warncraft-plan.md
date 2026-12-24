@@ -1091,6 +1091,17 @@ into Processed on completion):
   the timeline hits rendered fine. The footer now gets an explicit rect strip at the panel foot
   (78px, wrapped form) and the list the rect above it, deterministic at every panel size;
   regression coverage is the existing short-panel assertion plus the full Review suite.
+- **Player in Export (2026-12-24, owner-requested):** Warnwatch's player screen now lives in the
+  Export page as a view switch (`export.viewSettings` ⇄ `export.viewPlayer`, persisted as
+  `export.view`). Player expands the existing Export preview picture/transport, draws the
+  profile plan's merged skip/mute/patch bands over a mini timeline of the sequence's clips
+  (aligned, click-to-seek within the export range), and puts the profile rules + plan totals in
+  a sidebar with the same Apply-profile toggle as Patches & Apply (`review.setApply` on the
+  open cut). Playback applies the plan in Export only in this view — the settings preview keeps
+  its plain bounded transport (`advance_playback` gates the skip), and nothing edits the
+  timeline. Verified: lib 418 passed, export_ui/interchange/frame it 31 passed, review_retime
+  it 17 passed (incl. bands+toggle with a scratch cut), playback it 24 passed, clippy
+  `-D warnings`, fmt, wasm32 check. Full it suite not run for this change.
 
 
 

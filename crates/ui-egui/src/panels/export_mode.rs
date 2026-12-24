@@ -2,6 +2,10 @@
 //! the left; the Media File settings in the middle (File Name, Location, Preset, Format, then the
 //! Video, Audio, Multiplexer, Captions, Effects and Metadata sections); the preview, Range,
 //! Scaling, the Summary with the estimated file size, and Send to Queue / Export on the right.
+//! The view switch at the top (`export.viewSettings` / `export.viewPlayer`) trades those three
+//! columns for the Player: the same preview expanded, the profile plan's skip/mute/patch bands
+//! over a mini timeline, and the profile-rules sidebar — playback applies the plan there and
+//! only there (see `player.rs`).
 //! Also the Preset Manager (Preset ▸ More presets…) and the header's Quick Export popup.
 //!
 //! Every setting lives in [`ExportUi`] (serde, `ui.inspect` / `ui.set {"export": {…}}`) and every
@@ -14,6 +18,9 @@
 //! `export.preview.seek` (integer `frame`), `export.preview.toggle|first|last|stepBack|stepForward`,
 //! `export.preview.scrub`, `export.preview.timecode`, `export.scaling`, `export.summary`, `export.estimate`, `export.sendToQueue`, `export.button`,
 //! `export.queue.start|stop|clear`, `export.queue.item.<id>` and `….<id>.<up|down|cancel|retry|remove>`;
+//! Player view: `export.viewSettings`, `export.viewPlayer`, `export.player.applyToggle`,
+//! `export.player.summary`, `export.player.bands`, `export.player.band.<skip|mute|patch>.<i>`,
+//! `export.player.timeline`, `export.player.rule.<i>`, `export.player.noCut`;
 //! Preset Manager: `presetManager.search`, `presetManager.favoritesOnly`,
 //! `presetManager.item.<name>`, `presetManager.favorite.<name>`, `presetManager.saveName`,
 //! `presetManager.save`, `presetManager.delete`, `presetManager.import`, `presetManager.export`,
@@ -36,12 +43,14 @@ use crate::frames::{FrameKey, Target};
 use crate::native_dialogs::FileDialog;
 use crate::theme::Tokens;
 
+mod player;
 mod presets;
 mod preview;
 mod queue;
 mod quick;
 mod settings;
 
+use player::player_column;
 use presets::preset_manager;
 #[cfg(test)]
 pub(crate) use preview::RANGES;
@@ -67,6 +76,9 @@ pub struct ExportUi {
     pub location: String,
     /// `entire` | `inOut` | `workArea` | `custom`.
     pub range: String,
+    /// Which Export surface is showing: `settings` (the three Premiere columns) or `player`
+    /// (the Warnwatch-style player: expanded preview, profile-plan bands, mini timeline).
+    pub view: String,
     pub custom_start: f64,
     pub custom_end: f64,
     /// Expanded settings sections.
@@ -94,6 +106,7 @@ impl Default for ExportUi {
             file_name: String::new(),
             location: String::new(),
             range: "entire".into(),
+            view: "settings".into(),
             custom_start: 0.0,
             custom_end: 10.0,
             open_sections: vec!["video".into(), "audio".into()],
@@ -203,11 +216,33 @@ pub(super) fn is_export_busy(app: &FilmcraftApp) -> bool {
     active_export_job(app).is_some() || app.session.export_queue.is_active()
 }
 
+/// The Export view switch (`settings` ⇄ `player`) drawn above both surfaces. Player is where
+/// the profile-applied result is watched before rendering; the settings columns are untouched.
+fn view_switch(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    let t = app.tokens;
+    ui.painter().rect_filled(rect, t.radius, t.panel_bg);
+    let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(6.0)).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let settings = bar.selectable_label(app.ui.export.view != "player", tl!("Export settings"));
+    app.auto.add_response("export.viewSettings", &settings, tl!("Export settings"));
+    if settings.clicked() {
+        app.ui.export.view = "settings".into();
+    }
+    let player = bar.selectable_label(app.ui.export.view == "player", tl!("Player"));
+    app.auto.add_response("export.viewPlayer", &player, tl!("Player"));
+    if player.clicked() {
+        app.ui.export.view = "player".into();
+    }
+    bar.label(egui::RichText::new(tl!("Player applies the review profile during playback.")).color(t.text_dim).size(12.0));
+}
+
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
-    let left = Rect::from_min_size(rect.min, vec2(300.0, rect.height()));
-    let right = Rect::from_min_max(pos2(rect.max.x - (rect.width() * 0.4).clamp(360.0, 640.0), rect.min.y), rect.max);
-    let mid = Rect::from_min_max(pos2(left.max.x + 4.0, rect.min.y), pos2(right.min.x - 4.0, rect.max.y));
+    let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 38.0));
+    let body = Rect::from_min_max(pos2(rect.min.x, rect.min.y + 42.0), rect.max);
+    view_switch(app, ui, bar);
+    let left = Rect::from_min_size(body.min, vec2(300.0, body.height()));
+    let right = Rect::from_min_max(pos2(body.max.x - (body.width() * 0.4).clamp(360.0, 640.0), body.min.y), body.max);
+    let mid = Rect::from_min_max(pos2(left.max.x + 4.0, body.min.y), pos2(right.min.x - 4.0, body.max.y));
     for r in [left, mid, right] {
         ui.painter().rect_filled(r, t.radius, t.panel_bg);
     }
@@ -217,6 +252,11 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         return;
     };
     sync_sequence(app);
+    if app.ui.export.view == "player" {
+        player_column(app, ui, body, seq_id);
+        preset_manager(app, ui.ctx());
+        return;
+    }
     let before = settings_json(&app.ui.export.settings);
     queue_column(app, ui, left);
     settings_column(app, ui, mid);

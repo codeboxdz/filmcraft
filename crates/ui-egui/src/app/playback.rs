@@ -377,7 +377,11 @@ impl FilmcraftApp {
         let rate = self.session.sequence_rate();
         // Step 6: forward playback jumps over the applied plan's cuts instead of playing them.
         // The jump re-anchors the clock and restarts the audio at the cut's end, like a seek.
-        let skip_to = (self.playback.speed > 0.0 && !exporting).then(|| self.session.review_apply.as_ref().and_then(|plan| plan.skip_to(t))).flatten();
+        // In Export the settings preview never skips (its transport is the plain bounded one);
+        // the Player view inside Export is the one Export surface that applies the plan.
+        let player = exporting && self.ui.export.view == "player";
+        let skip_to =
+            (self.playback.speed > 0.0 && (!exporting || player)).then(|| self.session.review_apply.as_ref().and_then(|plan| plan.skip_to(t))).flatten();
         if let Some(end) = skip_to {
             self.session.set_playhead(end);
             self.playback.anchor_tick = end;
@@ -468,6 +472,31 @@ mod export_recording_tests {
         output.textures_delta.clear();
         assert!(app.playback.playing, "playback continues after the jump");
         assert_eq!(app.session.playhead(), rate.tick_of(20), "the playhead jumped to the cut's end");
+    }
+
+    #[test]
+    fn export_player_view_skips_cuts_but_the_settings_preview_does_not() {
+        // The Player inside Export is the one Export surface that applies the plan: the same
+        // clock, in the settings view, plays straight through the cut range.
+        for (view, expected_frame) in [("player", 20), ("settings", 14)] {
+            let mut session = Session::default();
+            session.execute("file.openDemoProject", json!({})).unwrap();
+            let mut app = FilmcraftApp::new(session);
+            app.audio = None;
+            app.ui.mode = state::Mode::Export;
+            app.ui.export.view = view.into();
+            let rate = app.session.sequence_rate();
+            app.session.review_apply = Some(filmcraft_engine::review::apply::AppliedPlan { skips: vec![(rate.tick_of(10), rate.tick_of(20))], mutes: vec![] });
+            app.session.set_playhead(rate.tick_of(9));
+            app.play(1.0);
+            app.end_preroll(0.0);
+            app.set_now_for_test(5.0 * rate.frame_duration().seconds());
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.advance_playback(ui.ctx()));
+            output.textures_delta.clear();
+            assert_eq!(rate.frame_at(app.session.playhead()), expected_frame, "view {view}");
+            assert!(app.playback.playing, "view {view}: playback continues");
+        }
     }
 
     #[test]
