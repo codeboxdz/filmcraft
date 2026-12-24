@@ -179,14 +179,17 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         let rows = rows(&detail, state.tab);
         // The creation controls sit at the foot of the panel, outside the scroll area: selecting an
         // annotation scrolls the inspector into view, and that must not push New annotation out of
-        // reach (the live check made exactly that click silently fail at the viewport edge). They
-        // are drawn bottom-up so they always hug the panel's foot: a bottom Panel's reservation
-        // lags layout changes and, in a short panel, left the Make row painted under the list.
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            new_annotation(app, ui, state);
-            make_button(app, ui, state, &rows);
-        });
-        egui::ScrollArea::vertical().auto_shrink([true, false]).show(ui, |ui| {
+        // reach (the live check made exactly that click silently fail at the viewport edge). Both
+        // regions get explicit rects: the footer's fixed strip at the bottom (two rows, wrapped
+        // form included), the list in everything above it. Flow-layout reservations (a bottom
+        // Panel, a bottom-up layout) each misbehaved in one panel size or the other.
+        let footer_h = 78.0;
+        let avail = ui.available_rect_before_wrap();
+        let list_rect = Rect::from_min_max(avail.min, egui::pos2(avail.max.x, (avail.max.y - footer_h).max(avail.min.y)));
+        let footer_rect = Rect::from_min_max(egui::pos2(avail.min.x, list_rect.max.y), avail.max);
+        ui.allocate_rect(list_rect, egui::Sense::hover());
+        let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+        egui::ScrollArea::vertical().auto_shrink([true, false]).show(&mut list_ui, |ui| {
             tab_bar(app, ui, state, &detail);
             list(app, ui, state, &rows);
             if detail.peaks.is_none() {
@@ -198,6 +201,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 ui.label(egui::RichText::new(tl!("No shot boundaries: review/preview/shots.json is missing or lists none.")).color(app.tokens.text_dim));
             }
         });
+        ui.allocate_rect(footer_rect, egui::Sense::hover());
+        let mut footer_ui = ui.new_child(egui::UiBuilder::new().max_rect(footer_rect).layout(egui::Layout::top_down(egui::Align::LEFT)));
+        make_button(app, &mut footer_ui, state, &rows);
+        new_annotation(app, &mut footer_ui, state);
     });
 }
 

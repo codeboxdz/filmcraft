@@ -1085,6 +1085,12 @@ into Processed on completion):
   which reads `audio/derived/`, worked fine. A missing file now plans empty, matching the
   store. Regression test `a_cut_without_annotations_file_plans_empty`; verified against the
   owner's real S01E01 folder (empty plan instead of the error).
+- **Fix 6 (2026-12-24, Review panel blank in tall panels):** the WC22 bottom-up creation footer
+  consumed the whole remaining height in a tall panel, squeezing the tabs/list scroll area to
+  zero — the panel showed only the summary line and footer buttons while the cut was loaded and
+  the timeline hits rendered fine. The footer now gets an explicit rect strip at the panel foot
+  (78px, wrapped form) and the list the rect above it, deterministic at every panel size;
+  regression coverage is the existing short-panel assertion plus the full Review suite.
 
 
 
