@@ -96,24 +96,11 @@ pub(super) fn player_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rec
     let pic = crate::panels::monitor::fit(pic_area, r.width as f32, r.height as f32);
     preview_picture(app, ui, pic, seq_id);
 
-    // Transport: the Export preview's own controls (same ids as the settings view), plus the
-    // Player's coarse ±2s steps under them — frame steps are too fine for judging a cut.
-    let transport = Rect::from_min_max(pos2(main.min.x + 14.0, pic_area.max.y + 6.0), pos2(main.max.x - 14.0, (pic_area.max.y + 124.0).min(main.max.y)));
+    // Transport: the Export preview's own controls (same ids as the settings view). In this
+    // view they include the ±2s icon buttons flanking Play (see `preview_controls`).
+    let transport = Rect::from_min_max(pos2(main.min.x + 14.0, pic_area.max.y + 6.0), pos2(main.max.x - 14.0, (pic_area.max.y + 92.0).min(main.max.y)));
     let mut transport_ui = ui.new_child(egui::UiBuilder::new().max_rect(transport));
     preview_controls(app, &mut transport_ui);
-    transport_ui.horizontal(|ui| {
-        for (id, label) in [("export.preview.back2s", tl!("Back 2 seconds")), ("export.preview.forward2s", tl!("Forward 2 seconds"))] {
-            let resp = ui.button(if id.ends_with("back2s") { "−2s" } else { "+2s" });
-            app.auto.add_response(id, &resp, label);
-            if resp.clicked()
-                && let Err(e) = crate::menus::invoke(app, ui.ctx(), id, json!({}))
-            {
-                app.ui.status = e;
-            }
-        }
-        let r = ui.label(egui::RichText::new(tl!("Coarse steps for judging the applied plan.")).color(t.text_dim).size(12.0));
-        app.auto.add_response("export.player.seekHint", &r, tl!("Coarse steps for judging the applied plan."));
-    });
 
     // Plan bands over the export range.
     let bands = Rect::from_min_max(pos2(main.min.x + 14.0, transport.max.y + 4.0), pos2(main.max.x - 14.0, (transport.max.y + 34.0).min(main.max.y)));

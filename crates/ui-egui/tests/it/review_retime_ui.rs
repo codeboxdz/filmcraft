@@ -813,6 +813,50 @@ fn a_new_annotation_reaches_the_stored_playback_plan_without_retoggling() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// Warnwatch's play-at button, in both Edit homes of an annotation: the Annotations panel row
+/// and the timeline span. Clicking either seeks to the annotation's start and opens the
+/// Export Player there.
+#[test]
+fn annotation_open_player_buttons_seek_and_switch_to_the_player() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+
+    // The Annotations panel button of the first listed annotation.
+    let els = d.ok("ui.elements", serde_json::json!({"prefix": "review.annotation."}));
+    let el = els
+        .as_array()
+        .expect("elements array")
+        .iter()
+        .find(|e| e["id"].as_str().is_some_and(|id| id.contains(".openPlayer")))
+        .expect("an openPlayer button is listed");
+    let ann_id = el["id"].as_str().unwrap().trim_start_matches("review.annotation.").trim_end_matches(".openPlayer").to_string();
+    let start_ms = listed(&mut d, &cut)
+        .iter()
+        .find(|a| a["id"].as_str() == Some(ann_id.as_str()))
+        .and_then(|a| a["span_ms"].as_array())
+        .and_then(|s| s.first())
+        .and_then(Value::as_i64)
+        .expect("the annotation's span");
+    click_in_review_panel(&mut d, &format!("review.annotation.{ann_id}.openPlayer"));
+    assert_eq!(d.harness.state().ui.mode, filmcraft_ui_egui::state::Mode::Export, "the panel button opens Export");
+    assert_eq!(d.harness.state().ui.export.view, "player", "…in the Player view");
+    let at = d.harness.state().session.playhead().seconds();
+    assert!((at - start_ms as f64 / 1000.0).abs() < 0.15, "playhead at the annotation start ({start_ms}ms): {at}s");
+
+    // Back in Edit, the same button on the timeline span does the same journey.
+    d.ok("ui.set", serde_json::json!({"mode": "edit"}));
+    d.frames(3);
+    let span_id = listed(&mut d, &cut).first().expect("a fixture annotation")["id"].as_str().unwrap().to_string();
+    assert!(d.has(&format!("timeline.review.span.{span_id}.openPlayer")), "the timeline span carries the button");
+    d.click(&format!("timeline.review.span.{span_id}.openPlayer"));
+    d.frames(3);
+    assert_eq!(d.harness.state().ui.export.view, "player", "the timeline button reopens the Player");
+    let at = d.harness.state().session.playhead().seconds();
+    assert!((at - 1.0).abs() < 0.15, "fixture spans start at 1s: {at}s");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// The Inspector's tier buttons retier the selected annotation through `review.updateAnnotation`.
 #[test]
 fn inspector_tier_buttons_retier_the_annotation() {

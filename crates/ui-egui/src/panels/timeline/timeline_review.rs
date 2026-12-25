@@ -68,6 +68,14 @@ impl Edge {
     }
 }
 
+/// The "open in Player" button for a span: just past its end, in the lane row. Span bars are
+/// only half a lane tall, so the button sits beside the span at a legible size instead of
+/// inside it. Only for spans wide enough to read as annotations at this zoom.
+fn player_button_rect(rect: Rect) -> Option<Rect> {
+    let s = 14.0;
+    (rect.width() >= 24.0).then(|| Rect::from_min_size(pos2(rect.max.x + 2.0, rect.center().y - s / 2.0), vec2(s, s)))
+}
+
 /// The two handle hit rects of a span. They never overlap and never leave the span's own rect.
 fn handle_rects(rect: Rect) -> (Rect, Rect) {
     let w = HANDLE_HIT_W.min(rect.width() / 2.0);
@@ -370,6 +378,9 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
             spans_clipped.rect_stroke(rect, 3.0, Stroke::new(if is_selected { 2.0 } else { 1.0 }, color), StrokeKind::Inside);
             if rect.width() > 34.0 {
                 spans_clipped.text(rect.min + vec2(4.0, 1.0), Align2::LEFT_TOP, &label, Tokens::ui(10.0), t.text);
+            }
+            if let Some(btn) = player_button_rect(rect) {
+                crate::icons::paint(&spans_clipped, btn.shrink(1.5), crate::icons::Icon::PlayAt, t.text);
             }
             let grips = is_selected || hovered_handle.as_ref().is_some_and(|(id, _)| id == &span.id);
             if grips && rect.width() >= 12.0 {
@@ -682,6 +693,17 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
                             Err(e) => app.ui.status = e.to_string(),
                         }
                     }
+                }
+            }
+            // Warnwatch's play-at button, just past the span: seek here in the Export Player.
+            // Registered last within the span, so it wins its own point over neighbours.
+            if let Some(btn_rect) = player_button_rect(rect) {
+                let pid = format!("{id}.openPlayer");
+                let p = ui.interact(btn_rect, egui::Id::unique(&pid), Sense::click()).on_hover_text(tl!("Open in Player at this annotation"));
+                app.auto.add_response(&pid, &p, tl!("Open in Player at this annotation"));
+                if p.clicked() {
+                    crate::panels::review::select_annotation(&mut app.ui.review_panel, &span.id);
+                    crate::panels::review::open_player_at(app, span.start_ms);
                 }
             }
         }

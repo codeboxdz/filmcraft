@@ -1124,6 +1124,16 @@ into Processed on completion):
   Apply already on and asserts the stored plan gains its mute without re-toggling; unit tests
   for the ±2s clamp and the mid-play audio restart; lib 420, review_retime it 18, export it
   31, playback it 25 passed, clippy `-D warnings`, fmt.
+- **Player transport placement + per-annotation play-at buttons (2026-12-25, owner-requested):**
+  the ±2s steps moved from a row under the transport into the transport row itself as
+  double-triangle icon buttons flanking Play (Player view only; frame steps remain outside
+  them). Each annotation in Edit gained Warnwatch's open-in-Player button (new `PlayAt` icon:
+  play triangle in a monitor frame) — at the right edge of its Annotations-panel row
+  (`review.annotation.<id>.openPlayer`) and just past its end on the timeline lane
+  (`timeline.review.span.<id>.openPlayer`, only where the span is wide enough to read). Both
+  select the annotation, seek to its start, and switch to Export ▸ Player there
+  (`open_player_at`). Verified: integration test clicks both buttons and asserts mode, view
+  and playhead; lib 420, review_retime it 19, export it 31 passed, clippy `-D warnings`, fmt.
 
 
 

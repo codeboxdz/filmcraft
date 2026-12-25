@@ -584,6 +584,14 @@ pub(crate) fn seek_ms(app: &mut FilmcraftApp, ms: i64) {
     }
 }
 
+/// Warnwatch's "play from here in the Player": seek to the moment, then open the Export
+/// page's Player view on it (switching mode stops any Edit playback first, via `set_mode`).
+pub(crate) fn open_player_at(app: &mut FilmcraftApp, ms: i64) {
+    seek_ms(app, ms);
+    app.set_mode(crate::state::Mode::Export);
+    app.ui.export.view = "player".into();
+}
+
 fn header(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
     // WC17: the cut folder is chosen in the Library; the Review header keeps the load's status.
     if state.loading {
@@ -1162,7 +1170,18 @@ fn annotation_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
             }
             ui.painter().text(rect.min + vec2(4.0, 6.0), Align2::LEFT_TOP, &text, crate::theme::Tokens::ui(11.0), t.text);
             app.auto.add_response(&format!("review.annotation.{id}"), &response, slug);
-            if response.clicked() {
+            // The row's right edge carries Warnwatch's play-at button: jump straight into the
+            // Export Player at this annotation instead of only seeking the Edit playhead.
+            let btn_rect = Rect::from_min_size(rect.min + vec2(rect.width() - 32.0, (ROW_HEIGHT - 24.0) / 2.0), vec2(24.0, 24.0));
+            let btn = ui
+                .interact(btn_rect, egui::Id::unique(("review-annotation-player", id.as_str())), Sense::click())
+                .on_hover_text(tl!("Open in Player at this annotation"));
+            crate::icons::paint(ui.painter(), btn_rect.shrink(3.0), crate::icons::Icon::PlayAt, if btn.hovered() { t.text } else { t.text_dim });
+            app.auto.add_response(&format!("review.annotation.{id}.openPlayer"), &btn, tl!("Open in Player at this annotation"));
+            if btn.clicked() {
+                select_annotation(state, id);
+                open_player_at(app, start.unwrap_or(0));
+            } else if response.clicked() {
                 select_annotation(state, id);
                 if let Some(ms) = start {
                     seek_ms(app, ms);

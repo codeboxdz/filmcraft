@@ -83,13 +83,23 @@ pub(super) fn preview_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     }
     ui.horizontal(|ui| {
         use crate::icons::{self, Icon};
-        for (id, icon, label) in [
+        // In the Player view the coarse ±2s steps (double triangles) flank Play directly:
+        // frame steps are for inspecting, two-second steps for judging the applied plan.
+        let player = app.ui.export.view == "player";
+        let mut buttons = vec![
             ("export.preview.first", Icon::GoToIn, tl!("Go to In (Shift+I)")),
             ("export.preview.stepBack", Icon::StepBack, tl!("Step Back 1 Frame (Left)")),
-            ("export.preview.toggle", if app.playback.playing { Icon::Pause } else { Icon::Play }, tl!("Play-Stop Toggle (Space)")),
-            ("export.preview.stepForward", Icon::StepFwd, tl!("Step Forward 1 Frame (Right)")),
-            ("export.preview.last", Icon::GoToOut, tl!("Go to Out (Shift+O)")),
-        ] {
+        ];
+        if player {
+            buttons.push(("export.preview.back2s", Icon::TrackMaskBack, tl!("Back 2 Seconds")));
+        }
+        buttons.push(("export.preview.toggle", if app.playback.playing { Icon::Pause } else { Icon::Play }, tl!("Play-Stop Toggle (Space)")));
+        if player {
+            buttons.push(("export.preview.forward2s", Icon::TrackMaskFwd, tl!("Forward 2 Seconds")));
+        }
+        buttons.push(("export.preview.stepForward", Icon::StepFwd, tl!("Step Forward 1 Frame (Right)")));
+        buttons.push(("export.preview.last", Icon::GoToOut, tl!("Go to Out (Shift+O)")));
+        for (id, icon, label) in buttons {
             let response = icons::button(ui, icon, 28.0, false, &app.tokens, label);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
             if response.has_focus() {

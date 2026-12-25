@@ -24,6 +24,8 @@ pub enum Icon {
     Zoom,
     Type,
     Play,
+    /// A play triangle inside a monitor frame: open/play at a moment in the Player.
+    PlayAt,
     Pause,
     StepBack,
     StepFwd,
@@ -331,6 +333,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             pen.line(&[(6.0, 13.5), (10.0, 13.5)]);
         }
         Play => pen.fill(&[(4.5, 2.8), (13.0, 8.0), (4.5, 13.2)]),
+        PlayAt => {
+            pen.rect(2.0, 2.5, 14.0, 13.5);
+            pen.fill(&[(6.5, 5.0), (11.0, 8.0), (6.5, 11.0)]);
+        }
         Pause => {
             pen.rect_fill(4.0, 3.0, 6.8, 13.0);
             pen.rect_fill(9.2, 3.0, 12.0, 13.0);
@@ -835,6 +841,7 @@ mod tests {
         Zoom,
         Type,
         Play,
+        PlayAt,
         Pause,
         StepBack,
         StepFwd,
