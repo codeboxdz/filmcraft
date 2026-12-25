@@ -565,7 +565,11 @@ fn app_creator(
             }
         }
         let mut app = FilmcraftApp::new(session);
-        app.set_startup_update_check(session_notice.is_none());
+        // Warncraft: in-app updates stay off. This tree is usually ahead of the stable
+        // release, and accepting an update would replace a dev build with the stock
+        // release. Re-enable by passing `session_notice.is_none()` here again; the
+        // manual Help ▸ Check for Updates path is unaffected.
+        app.set_startup_update_check(false);
         if let Some(health) = session_notice {
             // Updated by ArtCraft Launcher, never by the stable updater.
             app.disable_updates();
