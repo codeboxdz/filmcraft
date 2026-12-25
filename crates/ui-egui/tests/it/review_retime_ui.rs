@@ -720,17 +720,52 @@ fn export_player_view_shows_the_plan_bands_and_applies_on_toggle() {
         "export.player.band.mute.1",
         "export.player.summary",
         "export.player.timeline",
-        "export.player.rule.0",
+        "export.player.category.language",
+        "export.player.category.sex",
         "export.player.applyToggle",
     ] {
         assert!(d.has(id), "player shows {id}");
     }
     assert!(!d.has("export.player.noCut"), "a cut is open, so the bands replace the empty state");
+    let summary = d.ok("ui.elements", serde_json::json!({"prefix": "export.player.summary"}));
+    let summary_text = summary[0]["label"].as_str().unwrap_or("");
+    assert!(
+        summary_text.contains("Removed 2.0s (1 cuts)") && summary_text.contains("Muted 6.0s (2)"),
+        "plan totals read as numbers, not placeholders: {summary_text}"
+    );
+    assert!(!d.has("export.player.rule.1.topic"), "categories start collapsed, like Warnwatch's");
 
     d.click("export.player.applyToggle");
     d.frames(3);
     assert!(d.harness.state().session.review_apply.is_some(), "the Player toggle stores the plan for playback");
     assert!(d.harness.state().ui.review_panel.apply_on);
+
+    // Choose what happens per topic, in the player: profanity (rule 1) mute -> skip. The saved
+    // profile changes, the plan rebuilds (profanity's mute becomes part of the skip), and
+    // because Apply is on the stored playback plan is rebuilt too.
+    d.click("export.player.category.language");
+    d.frames(3);
+    assert!(d.has("export.player.rule.1.topic"), "expanding the category shows its rules");
+    d.snapshot("export-player-profile", None);
+    d.click("export.player.rule.1.action");
+    d.frames(2);
+    d.click("export.player.rule.1.action.skip");
+    d.frames(3);
+    let profile = d.harness.state().session.review_profile.clone();
+    assert_eq!(profile.rules[1].topic, "language.profanity");
+    assert_eq!(profile.rules[1].action, "skip", "the chosen action was saved: {profile:?}");
+    assert!(d.harness.state().session.review_apply.is_some(), "applying stays on after a profile edit");
+    assert!(d.has("export.player.band.skip.0"));
+    assert!(!d.has("export.player.band.mute.0"), "the profanity mute is gone from the rebuilt plan");
+
+    // And a whole category at once: add the sex. prefix rule, which then edits like any rule.
+    d.click("export.player.category.sex");
+    d.frames(3);
+    assert!(d.has("export.player.category.sex.addPrefix"), "a category without a prefix rule offers to add one");
+    d.click("export.player.category.sex.addPrefix");
+    d.frames(3);
+    let profile = d.harness.state().session.review_profile.clone();
+    assert!(profile.rules.iter().any(|r| r.topic == "sex."), "the category-prefix rule was saved: {profile:?}");
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 

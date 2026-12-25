@@ -10,8 +10,12 @@
 //!
 //! Automation ids: `export.player.applyToggle`, `export.player.summary`,
 //! `export.player.bands`, `export.player.band.<skip|mute|patch>.<i>`, `export.player.timeline`,
-//! `export.player.rule.<i>`, `export.player.noCut`, plus the shared `export.preview.*` transport
-//! and `export.button` / `export.sendToQueue` (only one view is drawn at a time).
+//! `export.player.noCut`, the editable profile grouped by category —
+//! `export.player.category.<cat>`, `export.player.category.<cat>.addPrefix`,
+//! `export.player.rule.<i>.topic|kind|severity|action|delete` (kind/action items are
+//! `…kind.<ignore|warn|always>` / `…action.<skip|mute|patch|blur|none>`), `export.player.rule.add`
+//! — plus the shared `export.preview.*` transport and `export.button` / `export.sendToQueue`
+//! (only one view is drawn at a time).
 
 use super::preview::{preview_controls, preview_picture};
 use super::{CUSTOM, Color32, Rect, Sense, active_export_job, export_params, is_export_busy, json, pos2, vec2};
@@ -64,7 +68,10 @@ pub(super) fn player_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rec
     let (plan, profile, apply_on, cut_path) = {
         let mut state = std::mem::take(&mut app.ui.review_panel);
         crate::panels::review::refresh_apply(app, &mut state);
-        let snapshot = (state.apply_plan.clone(), state.apply_profile.clone(), state.apply_on, state.cut_path.trim().to_string());
+        // The profile is a global preference, not per-cut: with no cut open `refresh_apply`
+        // returns early, so read it directly — the sidebar's rule editor works either way.
+        let profile = state.apply_profile.clone().or_else(|| app.session.execute("review.profile", json!({})).ok().and_then(|v| v.get("profile").cloned()));
+        let snapshot = (state.apply_plan.clone(), profile, state.apply_on, state.cut_path.trim().to_string());
         app.ui.review_panel = state;
         snapshot
     };
@@ -237,13 +244,96 @@ fn draw_timeline(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, lo: Tick
     }
 }
 
-/// The sidebar: Apply profile toggle, plan totals, the profile rules as read-only rows, and
-/// the Export / Send to Queue buttons (the settings view's own, duplicated here).
+/// One editable profile rule: its topic, then a kind menu (`ignore`/`warn`/`always`), a
+/// severity drag, an action menu (`skip`/`mute`/`patch`/`blur`/`none`) and a delete button —
+/// Warnwatch's three dropdowns per topic. Edits land in `rules[i]` and mark the profile dirty;
+/// the caller sends it back whole through `review.profileSet` (see [`profile_edited`]).
+fn rule_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui, rules: &mut [Value], i: usize, dirty: &mut bool, remove: &mut Option<usize>) {
+    let Some(rule) = rules.get(i).cloned() else { return };
+    let topic = rule["topic"].as_str().unwrap_or("").to_string();
+    let topic_label = if topic.ends_with('.') { format!("{topic} all topics") } else { topic.clone() };
+    let r = ui.label(&topic_label);
+    app.auto.add_response(&format!("export.player.rule.{i}.topic"), &r, &topic_label);
+    ui.horizontal(|ui| {
+        // When the rule applies.
+        let kind = rule["rule"].as_str().unwrap_or("warn").to_string();
+        let mut chosen_kind: Option<String> = None;
+        let kind_menu = ui.menu_button(&kind, |ui| {
+            for k in ["ignore", "warn", "always"] {
+                let resp = ui.button(k);
+                app.auto.add_response(&format!("export.player.rule.{i}.kind.{k}"), &resp, k);
+                if resp.clicked() {
+                    chosen_kind = Some(k.to_string());
+                    ui.close();
+                }
+            }
+        });
+        app.auto.add_response(&format!("export.player.rule.{i}.kind"), &kind_menu.response, tl!("When the rule applies"));
+        if let Some(k) = chosen_kind {
+            rules[i]["rule"] = json!(k);
+            *dirty = true;
+        }
+        // From which severity.
+        let mut sev = rule["min_severity"].as_u64().unwrap_or(1) as i64;
+        let v = ui.add(egui::DragValue::new(&mut sev).range(1..=4).prefix("≥"));
+        app.auto.add_response(&format!("export.player.rule.{i}.severity"), &v, tl!("Minimum severity"));
+        if v.changed() {
+            rules[i]["min_severity"] = json!(sev);
+            *dirty = true;
+        }
+        // What happens then.
+        let action = rule["action"].as_str().unwrap_or("mute").to_string();
+        let mut chosen_action: Option<String> = None;
+        let action_menu = ui.menu_button(&action, |ui| {
+            for a in ["skip", "mute", "patch", "blur", "none"] {
+                let resp = ui.button(a);
+                app.auto.add_response(&format!("export.player.rule.{i}.action.{a}"), &resp, a);
+                if resp.clicked() {
+                    chosen_action = Some(a.to_string());
+                    ui.close();
+                }
+            }
+        });
+        app.auto.add_response(&format!("export.player.rule.{i}.action"), &action_menu.response, tl!("Action"));
+        if let Some(a) = chosen_action {
+            rules[i]["action"] = json!(a);
+            *dirty = true;
+        }
+        let del = ui.button("×");
+        app.auto.add_response(&format!("export.player.rule.{i}.delete"), &del, tl!("Delete rule"));
+        if del.clicked() {
+            *remove = Some(i);
+        }
+    });
+}
+
+/// Send an edited profile to the engine (`review.profileSet` clears any stored plan), then
+/// re-apply when the toggle is on and rebuild what the sidebar/bands show — the Review
+/// panel's `apply_profile_changed`, driven from here.
+fn profile_edited(app: &mut FilmcraftApp, profile: &Value, apply_on: bool, cut_path: &str) {
+    match app.session.execute("review.profileSet", json!({"profile": profile})) {
+        Ok(_) => {
+            let mut state = std::mem::take(&mut app.ui.review_panel);
+            state.apply_profile = Some(profile.clone());
+            state.apply_fingerprint.clear();
+            if apply_on && !cut_path.is_empty() {
+                let _ = app.session.execute("review.setApply", json!({"cutDir": cut_path, "on": true}));
+            }
+            crate::panels::review::refresh_apply(app, &mut state);
+            app.ui.review_panel = state;
+        }
+        Err(e) => app.ui.status = e.to_string(),
+    }
+}
+
+/// The sidebar: Apply profile toggle, plan totals, the editable profile (grouped by category),
+/// and the Export / Send to Queue buttons (the settings view's own, duplicated here).
 fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Option<&Value>, profile: Option<&Value>, apply_on: bool, cut_path: &str) {
     let t = app.tokens;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(14.0)));
     let mut clicked_export = false;
     let mut clicked_queue = false;
+    let mut edited_profile: Option<Value> = None;
     egui::ScrollArea::vertical().id_salt("export-player-side").auto_shrink([false, false]).show(&mut child, |ui| {
         let can_apply = !cut_path.is_empty();
         let toggle =
@@ -266,13 +356,16 @@ fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Opt
             let mutes = plan["mutes"].as_array().map_or(0, Vec::len);
             let patches = plan["patches"].as_array().map_or(0, Vec::len);
             let summary = tlf!(
-                "Removed {removed:.1}s ({skips} cuts) · Muted {muted:.1}s ({mutes}) · {patches} patches",
-                removed = secs("removedMs"),
-                muted = secs("mutedMs")
+                "Removed {removed}s ({skips} cuts) · Muted {muted}s ({mutes}) · {patches} patches",
+                removed = format!("{:.1}", secs("removedMs")),
+                muted = format!("{:.1}", secs("mutedMs")),
+                skips = skips,
+                mutes = mutes,
+                patches = patches
             )
             .to_string();
             let r = ui.label(&summary);
-            app.auto.add_response("export.player.summary", &r, tl!("Plan totals"));
+            app.auto.add_response("export.player.summary", &r, &summary);
             for (key, label) in [("removedMs", "Removed"), ("mutedMs", "Muted"), ("patchedMs", "Patched")] {
                 let text = format!("{label}: {:.1}s", secs(key));
                 let r = ui.label(egui::RichText::new(&text).color(t.text_dim));
@@ -290,19 +383,83 @@ fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Opt
         }
         if let Some(profile) = profile {
             ui.add_space(8.0);
-            let name = profile["name"].as_str().unwrap_or("custom");
-            let r = ui.label(tlf!("Profile: {name}", name = name));
+            let name = profile["name"].as_str().unwrap_or("custom").to_string();
+            let r = ui.label(tlf!("Profile: {name}", name = &name));
             app.auto.add_response("export.player.profile", &r, tl!("Player profile"));
-            for (i, rule) in profile["rules"].as_array().cloned().unwrap_or_default().iter().enumerate() {
-                let text = format!(
-                    "{} ≥{} · {} → {}",
-                    rule["topic"].as_str().unwrap_or(""),
-                    rule["min_severity"].as_u64().unwrap_or(1),
-                    rule["rule"].as_str().unwrap_or("warn"),
-                    rule["action"].as_str().unwrap_or("mute"),
-                );
-                let r = ui.label(&text);
-                app.auto.add_response(&format!("export.player.rule.{i}"), &r, &text);
+            let mut rules: Vec<Value> = profile["rules"].as_array().cloned().unwrap_or_default();
+            let mut dirty = false;
+            let mut remove: Option<usize> = None;
+            // Group the rules by category (the topic slug's first segment), in the order the
+            // categories first appear — Warnwatch's player groups them the same way. Expanding
+            // one shows its category-prefix rule (or the button that adds one) and its topics.
+            let mut categories: Vec<String> = Vec::new();
+            for rule in &rules {
+                let cat = rule["topic"].as_str().unwrap_or("").split('.').next().unwrap_or("").to_string();
+                if !cat.is_empty() && !categories.contains(&cat) {
+                    categories.push(cat);
+                }
+            }
+            for cat in &categories {
+                let own: Vec<usize> = rules
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r["topic"].as_str().is_some_and(|tp| !tp.ends_with('.') && tp.split('.').next() == Some(cat.as_str())))
+                    .map(|(i, _)| i)
+                    .collect();
+                let prefix = rules.iter().position(|r| r["topic"].as_str() == Some(format!("{cat}.").as_str()));
+                let header_text = match prefix {
+                    Some(pi) => format!(
+                        "{cat} · {} ≥{} → {} · {} own",
+                        rules[pi]["rule"].as_str().unwrap_or("warn"),
+                        rules[pi]["min_severity"].as_u64().unwrap_or(1),
+                        rules[pi]["action"].as_str().unwrap_or("none"),
+                        own.len()
+                    ),
+                    None => format!("{cat} · {} rules", own.len()),
+                };
+                let header = egui::CollapsingHeader::new(header_text).id_salt(("export-player-category", cat.clone())).default_open(false).show(ui, |ui| {
+                    match prefix {
+                        Some(pi) => {
+                            ui.label(egui::RichText::new(tlf!("{cat} · all topics", cat = cat)).strong());
+                            rule_controls(app, ui, &mut rules, pi, &mut dirty, &mut remove);
+                        }
+                        None => {
+                            let add = ui.button(tlf!("Add a {cat}. rule (all topics)", cat = cat));
+                            app.auto.add_response(&format!("export.player.category.{cat}.addPrefix"), &add, tl!("Add a category rule for all topics"));
+                            if add.clicked() {
+                                rules.push(json!({"topic": format!("{cat}."), "rule": "warn", "min_severity": 1, "action": "mute"}));
+                                dirty = true;
+                            }
+                        }
+                    }
+                    for &i in &own {
+                        rule_controls(app, ui, &mut rules, i, &mut dirty, &mut remove);
+                    }
+                });
+                app.auto.add_response(&format!("export.player.category.{cat}"), &header.header_response, tl!("Profile category"));
+            }
+            if let Some(i) = remove {
+                if i < rules.len() {
+                    rules.remove(i);
+                }
+                dirty = true;
+            }
+            let mut add_topic: Option<String> = None;
+            let add_menu = ui.menu_button(tl!("Add rule"), |ui| {
+                for topic in afif_taxonomy::topics() {
+                    if ui.button(topic.label_en).clicked() {
+                        add_topic = Some(topic.slug.to_string());
+                        ui.close();
+                    }
+                }
+            });
+            app.auto.add_response("export.player.rule.add", &add_menu.response, tl!("Add profile rule"));
+            if let Some(slug) = add_topic {
+                rules.push(json!({"topic": slug, "rule": "warn", "min_severity": 1, "action": "mute"}));
+                dirty = true;
+            }
+            if dirty {
+                edited_profile = Some(json!({"name": name, "rules": rules}));
             }
         }
         ui.add_space(10.0);
@@ -314,6 +471,9 @@ fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Opt
         app.auto.add_response("export.sendToQueue", &queue_btn, tl!("Send to Queue"));
         clicked_queue = queue_btn.clicked();
     });
+    if let Some(profile) = edited_profile {
+        profile_edited(app, &profile, apply_on, cut_path);
+    }
     if clicked_export {
         if let Some(job) = active_export_job(app) {
             job.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);

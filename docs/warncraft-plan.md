@@ -1102,6 +1102,16 @@ into Processed on completion):
   timeline. Verified: lib 418 passed, export_ui/interchange/frame it 31 passed, review_retime
   it 17 passed (incl. bands+toggle with a scratch cut), playback it 24 passed, clippy
   `-D warnings`, fmt, wasm32 check. Full it suite not run for this change.
+- **Player profile editing (2026-12-25, owner-requested from the Warnwatch screenshot):** the
+  Player sidebar's rules are editable, grouped by category like Warnwatch's (collapsed category
+  rows; expanding one shows its `category.` prefix rule or the button that adds one, then its
+  per-topic rules — each with kind menu, severity, action menu and delete). Edits go through
+  `review.profileSet` and rebuild the plan (re-applying when the toggle is on); the profile is
+  read directly when no cut is open, since it is a global preference. Also fixed the Player
+  summary line rendering raw `{removed:.1}` placeholders (`tlf!` takes no format specs, and
+  the counts were never passed). Verified: the scratch-cut Player test now drives expand →
+  action-menu change → rebuilt bands and prefix-rule creation; lib 418, review_retime it 17,
+  export it 31 passed, clippy `-D warnings`, fmt.
 
 
 

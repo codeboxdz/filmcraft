@@ -20,7 +20,9 @@
 //! `export.queue.start|stop|clear`, `export.queue.item.<id>` and `….<id>.<up|down|cancel|retry|remove>`;
 //! Player view: `export.viewSettings`, `export.viewPlayer`, `export.player.applyToggle`,
 //! `export.player.summary`, `export.player.bands`, `export.player.band.<skip|mute|patch>.<i>`,
-//! `export.player.timeline`, `export.player.rule.<i>`, `export.player.noCut`;
+//! `export.player.timeline`, `export.player.category.<cat>` (+ `…addPrefix`),
+//! `export.player.rule.<i>.topic|kind|severity|action|delete`, `export.player.rule.add`,
+//! `export.player.noCut`;
 //! Preset Manager: `presetManager.search`, `presetManager.favoritesOnly`,
 //! `presetManager.item.<name>`, `presetManager.favorite.<name>`, `presetManager.saveName`,
 //! `presetManager.save`, `presetManager.delete`, `presetManager.import`, `presetManager.export`,
