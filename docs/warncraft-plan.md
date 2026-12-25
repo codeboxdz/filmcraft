@@ -1112,6 +1112,18 @@ into Processed on completion):
   the counts were never passed). Verified: the scratch-cut Player test now drives expand →
   action-menu change → rebuilt bands and prefix-rule creation; lib 418, review_retime it 17,
   export it 31 passed, clippy `-D warnings`, fmt.
+- **Stale stored plan fix + Player ±2s steps (2026-12-25, owner-found):** an annotation added
+  while Apply was on refreshed the displayed plan but never the stored playback ranges
+  (`session.review_apply` is written only by `review.setApply`), so Player playback played the
+  new profanity aloud. `refresh_apply` now re-applies (`setApply`) whenever it rebuilds the
+  plan with Apply on — covering create/edit/retier/delete, which all funnel through it — and
+  playback tracks the plan its audio was started with (`Playback.apply_seen`), restarting the
+  mix when the stored plan changes mid-play. The Player transport also gains −2s/+2s buttons
+  (`export.preview.back2s|forward2s`, clamped to the export range like the frame steps).
+  Verified: regression test creates a profanity annotation through the shortcut flow with
+  Apply already on and asserts the stored plan gains its mute without re-toggling; unit tests
+  for the ±2s clamp and the mid-play audio restart; lib 420, review_retime it 18, export it
+  31, playback it 25 passed, clippy `-D warnings`, fmt.
 
 
 

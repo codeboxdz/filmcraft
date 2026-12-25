@@ -382,7 +382,16 @@ pub(crate) fn refresh_apply(app: &mut FilmcraftApp, state: &mut State) {
     }
     state.apply_fingerprint = fingerprint;
     match app.session.execute("review.applyPlan", json!({"cutDir": state.cut_path.trim()})) {
-        Ok(v) => state.apply_plan = Some(v),
+        Ok(v) => {
+            state.apply_plan = Some(v);
+            // The displayed plan is fresh, but playback reads the stored ranges
+            // (`session.review_apply`), which only `review.setApply` writes. Without this, an
+            // annotation made while Apply is on (create/edit/retier/delete all land here via
+            // `refresh_annotations`) shows as a band yet never skips or mutes in playback.
+            if state.apply_on {
+                let _ = app.session.execute("review.setApply", json!({"cutDir": state.cut_path.trim(), "on": true}));
+            }
+        }
         Err(e) => {
             state.apply_plan = None;
             state.message = e.to_string();

@@ -656,6 +656,16 @@ fn export_player_view_replaces_the_settings_columns_and_back() {
     }
     assert!(!d.has("export.format"), "the settings columns are replaced in the Player view");
     d.snapshot("export-player");
+    // The Player's coarse ±2s steps move the playhead by two seconds (and back).
+    let t0 = d.app().session.playhead().seconds();
+    d.click("export.preview.forward2s");
+    d.frames(2);
+    let t1 = d.app().session.playhead().seconds();
+    assert!((t1 - t0 - 2.0).abs() < 0.2, "forward 2s: {t0} -> {t1}");
+    d.click("export.preview.back2s");
+    d.frames(2);
+    let t2 = d.app().session.playhead().seconds();
+    assert!((t2 - t0).abs() < 0.2, "back 2s returns: {t1} -> {t2}");
     let st = d.ok("ui.inspect", json!({}))["ui"]["export"].clone();
     assert_eq!(st["view"], "player", "the view round-trips through inspect: {st}");
 

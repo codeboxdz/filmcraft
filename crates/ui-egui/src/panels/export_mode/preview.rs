@@ -48,6 +48,9 @@ pub(crate) fn preview_command(app: &mut FilmcraftApp, command: &str, params: &Va
         "export.preview.last" => last,
         "export.preview.stepBack" => current.saturating_sub(1),
         "export.preview.stepForward" => current.saturating_add(1),
+        // Coarser steps for watching the Player: two seconds either way, clamped like the rest.
+        "export.preview.back2s" => rate.frame_at(rate.tick_of(current) - Tick::from_seconds_f64(2.0)),
+        "export.preview.forward2s" => rate.frame_at(rate.tick_of(current) + Tick::from_seconds_f64(2.0)),
         _ => return Err("Unknown export preview command".into()),
     }
     .clamp(first, last);
@@ -433,6 +436,21 @@ mod preview_tests {
         assert_eq!(app.session.revision, revision);
         assert_eq!(app.session.is_dirty(), dirty);
         assert_eq!(app.session.undo_mark(), undo);
+    }
+
+    #[test]
+    fn preview_two_second_steps_move_and_clamp_like_the_frame_steps() {
+        let mut app = app();
+        let rate = app.session.sequence_rate();
+        let (first, last) = preview_bounds(&app).unwrap();
+        preview_command(&mut app, "export.preview.seek", &json!({"frame": rate.frame_at(Tick::from_seconds_f64(3.0))})).unwrap();
+        preview_command(&mut app, "export.preview.back2s", &json!({})).unwrap();
+        assert_eq!(rate.frame_at(app.session.playhead()), first, "back 2s from 3s clamps to the 2s range start");
+        preview_command(&mut app, "export.preview.seek", &json!({"frame": rate.frame_at(Tick::from_seconds_f64(3.0))})).unwrap();
+        preview_command(&mut app, "export.preview.forward2s", &json!({})).unwrap();
+        assert_eq!(rate.frame_at(app.session.playhead()), last, "forward 2s from the start clamps to the range end");
+        preview_command(&mut app, "export.preview.forward2s", &json!({})).unwrap();
+        assert_eq!(rate.frame_at(app.session.playhead()), last, "already at the end stays at the end");
     }
 
     #[test]

@@ -147,6 +147,7 @@ impl FilmcraftApp {
 
     pub fn stop(&mut self) {
         self.playback.playing = false;
+        self.playback.apply_seen = None;
         self.playback.tts_preview = false;
         self.playback.stop_at = None;
         self.playback.rest_at = None;
@@ -193,6 +194,9 @@ impl FilmcraftApp {
     }
 
     pub(super) fn start_audio(&mut self, now: f64) {
+        // The mix below captures this plan's mute ranges; remember them so a mid-play plan
+        // change (see `advance_playback`) restarts the audio with the new ranges.
+        self.playback.apply_seen = Some(self.session.review_apply.clone());
         let Some(seq_id) = self.session.state.active_sequence else { return };
         let start_tick = self.session.playhead();
         self.release_scrub_output();
@@ -309,6 +313,12 @@ impl FilmcraftApp {
         }
         if self.playback.anchor_time < 0.0 {
             self.playback.anchor_time = now;
+        }
+        // The stored apply plan changed under the running audio (an annotation was added or
+        // retiered while playing): the mix still holds the ranges it started with, so restart
+        // it — `start_audio` re-anchors at the current playhead, keeping the clock continuous.
+        if self.playback.preroll.is_none() && self.playback.apply_seen.as_ref().is_some_and(|seen| seen != &self.session.review_apply) {
+            self.start_audio(now);
         }
         if !self.playback.audio_clock && self.playback.audio_retry_at > 0.0 && now >= self.playback.audio_retry_at {
             // The output failed mid-play: open it again where the wall clock got to (what
@@ -497,6 +507,31 @@ mod export_recording_tests {
             assert_eq!(rate.frame_at(app.session.playhead()), expected_frame, "view {view}");
             assert!(app.playback.playing, "view {view}: playback continues");
         }
+    }
+
+    #[test]
+    fn a_changed_apply_plan_restarts_the_playing_audio() {
+        // The mix captures its mute ranges when audio starts; a plan change mid-play (an
+        // annotation added while playing) must restart it, recorded via `apply_seen`.
+        let mut session = Session::default();
+        session.execute("file.openDemoProject", json!({})).unwrap();
+        let mut app = FilmcraftApp::new(session);
+        app.audio = None;
+        let rate = app.session.sequence_rate();
+        let plan_a = filmcraft_engine::review::apply::AppliedPlan { skips: vec![], mutes: vec![(rate.tick_of(10), rate.tick_of(20))] };
+        app.session.review_apply = Some(plan_a.clone());
+        app.play(1.0);
+        app.end_preroll(0.0);
+        assert_eq!(app.playback.apply_seen, Some(Some(plan_a)), "the mix started with plan A");
+
+        let plan_b = filmcraft_engine::review::apply::AppliedPlan { skips: vec![], mutes: vec![(rate.tick_of(30), rate.tick_of(40))] };
+        app.session.review_apply = Some(plan_b.clone());
+        app.set_now_for_test(0.01);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.advance_playback(ui.ctx()));
+        output.textures_delta.clear();
+        assert_eq!(app.playback.apply_seen, Some(Some(plan_b)), "the mix restarted on plan B");
+        assert!(app.playback.playing, "playback continues across the restart");
     }
 
     #[test]

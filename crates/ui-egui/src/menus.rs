@@ -57,6 +57,8 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("export.preview.last", "Go to Out", [], None),
     uic!("export.preview.stepBack", "Step Back 1 Frame", [], None),
     uic!("export.preview.stepForward", "Step Forward 1 Frame", [], None),
+    uic!("export.preview.back2s", "Back 2 Seconds", [], None),
+    uic!("export.preview.forward2s", "Forward 2 Seconds", [], None),
     uic!("playback.toggle", "Play/Stop", [], Some("Space")),
     uic!("playback.forward", "Shuttle Right", [], Some("L")),
     uic!("playback.stop", "Shuttle Stop", [], Some("K")),

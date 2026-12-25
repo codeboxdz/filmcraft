@@ -158,6 +158,11 @@ pub struct Playback {
     /// (monotonic host s; 0 = not retrying). Pause/play proves a fresh stream works, so a stream the
     /// device keeps dropping is reopened on a timer (see [`AUDIO_RETRY_S`]).
     audio_retry_at: f64,
+    /// The applied review plan (`session.review_apply`) the current audio mix was started
+    /// with, wrapped: `None` until a mix starts this play. The mix captures its mute ranges
+    /// at start, so `advance_playback` compares and restarts the audio when the stored plan
+    /// changes mid-play (an annotation added while playing, say).
+    pub(crate) apply_seen: Option<Option<filmcraft_engine::review::apply::AppliedPlan>>,
     /// Audio underruns for the current (or last) play (desktop: sound is mixed ahead).
     #[cfg(not(target_arch = "wasm32"))]
     pub audio_stats: std::sync::Arc<play_ahead::AudioStats>,

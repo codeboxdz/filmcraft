@@ -769,6 +769,50 @@ fn export_player_view_shows_the_plan_bands_and_applies_on_toggle() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// Regression (owner-found): turning Apply on stores the playback ranges, but an annotation
+/// created afterwards only refreshed the displayed plan — the stored ranges never gained its
+/// mute, so Player playback played it aloud. Creating one through the real shortcut flow must
+/// refresh the stored plan without re-toggling.
+#[test]
+fn a_new_annotation_reaches_the_stored_playback_plan_without_retoggling() {
+    let cut = scratch_cut();
+    let ann_path = cut.join("review/annotations.json");
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&ann_path).unwrap()).unwrap();
+    file["annotations"] = serde_json::json!([
+        {"id": "a1", "cut": "cut", "span_ms": [2_000, 4_000], "topic": {"slug": "sex.nudity", "tier": 4},
+         "state": "validated", "created_ms": 1, "updated_ms": 1},
+    ]);
+    std::fs::write(&ann_path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    click_in_review_panel(&mut d, "review.apply.toggle");
+    let stored = d.harness.state().session.review_apply.clone().expect("apply on stores the plan");
+    assert_eq!(stored.skips.len(), 1, "the nudity cut is stored: {stored:?}");
+    assert!(stored.mutes.is_empty(), "nothing to mute yet: {stored:?}");
+
+    // A new profanity annotation through the real creation flow, proposed at the 10s playhead.
+    // The scratch cut has no derived language, so say what language the draft is written in.
+    let mut detail = load_cut_detail(&cut);
+    detail.summary.language = Some("fr".to_string());
+    d.harness.state_mut().ui.review_panel.detail = Some(Arc::new(detail));
+    let rate = d.harness.state().session.sequence_rate();
+    d.harness.state_mut().ui.review_panel.new_topic = "language.profanity".to_string();
+    d.exec("playhead.set", serde_json::json!({"frame": rate.frame_at(filmcraft_time::Tick::from_seconds_f64(10.0))}));
+    d.frames(2);
+    let modifiers = egui::Modifiers { shift: true, command: true, ctrl: !cfg!(target_os = "macos"), mac_cmd: cfg!(target_os = "macos"), ..Default::default() };
+    let key = |pressed: bool| egui::Event::Key { key: egui::Key::N, physical_key: None, pressed, repeat: false, modifiers };
+    d.send(key(true));
+    d.send(key(false));
+    d.frames(4);
+
+    let stored = d.harness.state().session.review_apply.clone().expect("apply is still on");
+    let (w0, w1) =
+        (rate.tick_of(rate.frame_at(filmcraft_time::Tick::from_seconds_f64(10.0))), rate.tick_of(rate.frame_at(filmcraft_time::Tick::from_seconds_f64(12.0))));
+    assert!(stored.mutes.iter().any(|(s, e)| *e > w0 && *s < w1), "the new profanity mute reached the stored playback plan without re-toggling: {stored:?}");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// The Inspector's tier buttons retier the selected annotation through `review.updateAnnotation`.
 #[test]
 fn inspector_tier_buttons_retier_the_annotation() {
