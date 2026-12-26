@@ -10,17 +10,20 @@
 //! Patch ranges are reported but not played specially — a patch applied in the timeline (Step 5)
 //! is a real clip and plays as one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use afif_model::annotations::AnnotationsFile;
 use afif_model::edits::EditsFile;
-use filmcraft_time::Tick;
+use filmcraft_edit::{EditCtx, split_track_at, transcript::ripple_delete_ranges};
+use filmcraft_project::{ItemId, Project, Sequence};
+use filmcraft_time::{TICKS_PER_SECOND, Tick, TimeRange};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::commands::bad;
-use crate::review::{cut_dir, sequence_fps};
+use crate::review::cut_dir;
 use crate::{Result, Session};
 
 /// The `format` value of a profile file.
@@ -398,18 +401,145 @@ pub(crate) fn set_apply(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(seq) = s.active_sequence() else {
         return Err(bad(CMD, "open the cut's sequence first: the plan plays on its timeline"));
     };
-    let rate = seq.settings.frame_rate;
-    let fps = sequence_fps(CMD, s)?;
-    let total_frames = rate.frame_at(seq.duration());
-    let to_ticks = |range: &Value| -> Option<(Tick, Tick)> {
-        let pair = range.as_array()?;
-        let start = fps.ms_to_frame(pair.first()?.as_i64()?).clamp(0, total_frames);
-        let end = fps.ms_to_frame(pair.get(1)?.as_i64()?).clamp(start, total_frames);
-        (end > start).then_some((rate.tick_of(start), rate.tick_of(end)))
-    };
-    let convert = |key: &str| -> Vec<(Tick, Tick)> { plan[key].as_array().map(|a| a.iter().filter_map(to_ticks).collect()).unwrap_or_default() };
-    s.review_apply = Some(AppliedPlan { skips: convert("skips"), mutes: convert("mutes") });
+    let (skips, mutes) = plan_ticks(seq, &plan, CMD)?;
+    s.review_apply = Some(AppliedPlan { skips, mutes });
     Ok(json!({"on": true, "plan": plan}))
+}
+
+/// The plan's skip/mute millisecond ranges as `seq` ticks: whole frames, clamped to the
+/// sequence's length, at the sequence's own frame rate.
+fn plan_ticks(seq: &Sequence, plan: &Value, cmd: &str) -> Result<(Vec<(Tick, Tick)>, Vec<(Tick, Tick)>)> {
+    let rate = seq.settings.frame_rate;
+    let fps = afif_time::Fps::new(u32::try_from(rate.num).unwrap_or(0), u32::try_from(rate.den).unwrap_or(0))
+        .ok_or_else(|| bad(cmd, "the sequence has no valid frame rate"))?;
+    let total_frames = rate.frame_at(seq.duration());
+    let convert = |key: &str| -> Vec<(Tick, Tick)> {
+        plan[key]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|range| {
+                        let pair = range.as_array()?;
+                        let start = fps.ms_to_frame(pair.first()?.as_i64()?).clamp(0, total_frames);
+                        let end = fps.ms_to_frame(pair.get(1)?.as_i64()?).clamp(start, total_frames);
+                        (end > start).then_some((rate.tick_of(start), rate.tick_of(end)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok((convert("skips"), convert("mutes")))
+}
+
+fn tick_ms(t: Tick) -> i64 {
+    i64::try_from(i128::from(t.0) * 1_000 / i128::from(TICKS_PER_SECOND)).unwrap_or(i64::MAX)
+}
+
+fn overlap_duration(ranges: &[(Tick, Tick)], range: TimeRange) -> Tick {
+    let mut d = Tick::ZERO;
+    for &(s, e) in ranges {
+        let (a, b) = (s.max(range.start), e.min(range.end()));
+        if b > a {
+            d += b - a;
+        }
+    }
+    d
+}
+
+/// An export baked with the applied plan: the throwaway project to render instead of the
+/// session's, the export range in that project's ticks, and the plan totals (milliseconds)
+/// that fell inside the original range.
+pub(crate) struct BakedExport {
+    pub project: Arc<Project>,
+    pub range: TimeRange,
+    pub removed_ms: i64,
+    pub muted_ms: i64,
+}
+
+/// Bake `plan` (a [`build_plan`] result) into a clone of `project` for exporting `seq` over
+/// `range`: skips are ripple-deleted, mutes disable the audio clips they cover. The session's
+/// project is never touched and no undo step is made — the clone goes only to the exporter, so
+/// every format (video, audio-only, image sequences) renders the edited timeline as-is, and a
+/// `patch` action's accepted edit, already a clip in the timeline, renders like any other clip.
+/// `None` when the plan acts on nothing in `seq`; an error when the edits remove the whole range.
+pub(crate) fn bake_plan(s: &Session, project: &Arc<Project>, seq_id: ItemId, range: TimeRange, plan: &Value, cmd: &str) -> Result<Option<BakedExport>> {
+    let (rate, skips, mutes) = {
+        let q = project.sequence(seq_id).ok_or_else(|| bad(cmd, "no such sequence"))?;
+        let (skips, mutes) = plan_ticks(q, plan, cmd)?;
+        (q.settings.frame_rate, skips, mutes)
+    };
+    if skips.is_empty() && mutes.is_empty() {
+        return Ok(None);
+    }
+    let removed_ms = tick_ms(overlap_duration(&skips, range));
+    let muted_ms = tick_ms(overlap_duration(&mutes, range));
+    // A source tick with the skips before it removed: where material lands in the baked timeline.
+    let map = |t: Tick| {
+        let mut d = Tick::ZERO;
+        for &(a, b) in &skips {
+            let (x, y) = (a.max(Tick::ZERO), b.min(t));
+            if y > x {
+                d += y - x;
+            }
+        }
+        t - d
+    };
+    let mapped_range = TimeRange::from_bounds(map(range.start), map(range.end()));
+    if mapped_range.duration <= Tick::ZERO {
+        return Err(bad(cmd, "the applied edits remove the whole export range: nothing is left to export"));
+    }
+    let mapped_mutes: Vec<(Tick, Tick)> = mutes
+        .iter()
+        .filter_map(|&(a, b)| {
+            let (x, y) = (map(a), map(b));
+            (y > x).then_some((x, y))
+        })
+        .collect();
+
+    let mut baked = project.clone();
+    {
+        let proj = Arc::make_mut(&mut baked);
+        let snapshot = project.clone();
+        let media = s.media.clone();
+        let durations = move |id: ItemId| crate::media_duration(&snapshot, &media, id);
+        let starts_snapshot = project.clone();
+        let starts = move |id: ItemId| crate::media_start(&starts_snapshot, id);
+        let mut next_id = proj.next_id;
+        let q = proj.sequence_mut(seq_id).ok_or_else(|| bad(cmd, "no such sequence"))?;
+        // Export-only clone: locked tracks and unlocked caption tracks must not keep skipped
+        // material the ripple delete would otherwise leave in the file.
+        for tr in q.all_tracks_mut() {
+            tr.locked = false;
+        }
+        for ct in &mut q.caption_tracks {
+            ct.locked = false;
+            ct.sync_lock = true;
+        }
+        let mut ctx = EditCtx { next_id: &mut next_id, media_duration: &durations, media_start: &starts, min_duration: rate.frame_duration() };
+        if !skips.is_empty() {
+            let ranges: Vec<TimeRange> = skips.iter().map(|&(a, b)| TimeRange::from_bounds(a, b)).collect();
+            ripple_delete_ranges(q, ranges, &mut ctx);
+        }
+        if !mapped_mutes.is_empty() {
+            let mut bounds: Vec<Tick> = mapped_mutes.iter().flat_map(|&(a, b)| [a, b]).collect();
+            bounds.sort();
+            bounds.dedup();
+            let mut links = HashMap::new();
+            for tr in &mut q.audio_tracks {
+                for &b in &bounds {
+                    split_track_at(tr, b, &mut ctx, &mut links);
+                }
+                for item in &mut tr.items {
+                    if mapped_mutes.iter().any(|&(a, b)| item.start >= a && item.end() <= b) {
+                        item.enabled = false;
+                    }
+                }
+            }
+        }
+        q.check().map_err(|e| bad(cmd, format!("the applied edits do not form a valid timeline: {e}")))?;
+        proj.next_id = next_id;
+    }
+    Ok(Some(BakedExport { project: baked, range: mapped_range, removed_ms, muted_ms }))
 }
 
 #[cfg(test)]

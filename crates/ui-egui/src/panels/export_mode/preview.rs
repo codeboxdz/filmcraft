@@ -340,7 +340,15 @@ pub(super) fn preview_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Re
         if let Some(job) = active_job {
             job.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         } else {
-            let r = app.session.execute("file.exportMedia", export_params(app));
+            // With Apply on, the settings view's buttons bake the open cut's edits too, so the
+            // two Export views never disagree about what a file contains.
+            let mut p = export_params(app);
+            let review = &app.ui.review_panel;
+            if review.apply_on && !review.cut_path.trim().is_empty() {
+                p["applyEdits"] = json!(true);
+                p["cutDir"] = json!(review.cut_path.trim());
+            }
+            let r = app.session.execute("file.exportMedia", p);
             match r {
                 Ok(v) => app.ui.status = tlf!("Exporting {path}", path = v["path"].as_str().unwrap_or("")),
                 Err(e) => app.ui.status = e.to_string(),
@@ -352,6 +360,11 @@ pub(super) fn preview_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Re
         if app.ui.export.preset != CUSTOM {
             // the queue shows which preset an item came from
             p["preset"] = json!(app.ui.export.preset);
+        }
+        let review = &app.ui.review_panel;
+        if review.apply_on && !review.cut_path.trim().is_empty() {
+            p["applyEdits"] = json!(true);
+            p["cutDir"] = json!(review.cut_path.trim());
         }
         match app.session.execute("export.queue.add", p) {
             Ok(_) => app.ui.status = tl!("Added to the export queue").into(),

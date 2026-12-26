@@ -950,6 +950,134 @@ fn quick_export_uses_and_remembers_a_preset() {
     assert!(Path::new(&dir.path("q3.mov")).exists());
 }
 
+/// A 64×36 24 fps session: one 4 s matte clip on V1 and one 4 s tone clip on A1, no links.
+fn bake_session() -> Session {
+    use filmcraft_media::{Generator, generators::GeneratorSource};
+    use filmcraft_project::{Label, SequenceSettings, TrackKind};
+    use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
+    let mut s = Session::default();
+    let r = FrameRate::FPS_24;
+    let mut p = (*s.project).clone();
+    let matte = crate::demo::add_generator(
+        &mut p,
+        &s.media,
+        GeneratorSource::new(Generator::ColorMatte { color: [0.2, 0.5, 0.8, 1.0] }, 64, 36, r, Tick(10 * TICKS_PER_SECOND)),
+        "Matte",
+        Label::Iris,
+        None,
+    );
+    let tone = crate::demo::add_generator(
+        &mut p,
+        &s.media,
+        GeneratorSource::new(Generator::Tone { hz: 440.0, db: -12.0 }, 0, 0, r, Tick(10 * TICKS_PER_SECOND)),
+        "Tone",
+        Label::Iris,
+        None,
+    );
+    let seq = p.new_sequence("Seq", SequenceSettings { width: 64, height: 36, frame_rate: r, ..Default::default() }, 2, 1, None);
+    let span = TimeRange::new(Tick::ZERO, r.tick_of(96));
+    let v = p.make_track_item(matte, TrackKind::Video, Tick::ZERO, span, r).unwrap();
+    let a = p.make_track_item(tone, TrackKind::Audio, Tick::ZERO, span, r).unwrap();
+    let q = p.sequence_mut(seq).unwrap();
+    q.video_tracks[0].items = vec![v];
+    q.audio_tracks[0].items = vec![a];
+    s.project = std::sync::Arc::new(p);
+    s.state.active_sequence = Some(seq);
+    s.state.open_sequences = vec![seq];
+    s
+}
+
+fn bake_ann(id: &str, slug: &str, tier: u64, span: [i64; 2]) -> Value {
+    json!({"id": id, "cut": "cut", "span_ms": span, "topic": {"slug": slug, "tier": tier},
+           "state": "validated", "created_ms": 1, "updated_ms": 1})
+}
+
+/// A cut folder under `dir`'s scratch with the given annotations (the default profile mutes
+/// `language.profanity` from tier 2 and skips `language.slurs_hate` at any tier).
+fn bake_cut(dir: &Scratch, annotations: Vec<Value>) -> String {
+    let cut = dir.0.join("cut");
+    std::fs::create_dir_all(cut.join("review")).unwrap();
+    let file = json!({"format": "warnwatch.annotations/1", "cut": "cut", "annotations": annotations, "updated_ms": 1});
+    std::fs::write(cut.join("review/annotations.json"), serde_json::to_string_pretty(&file).unwrap()).unwrap();
+    std::fs::write(cut.join("review/edits.json"), json!({"format": "warnwatch.edits/1", "edits": [], "updated_ms": 1}).to_string()).unwrap();
+    cut.to_string_lossy().to_string()
+}
+
+/// The baked-WAV contract for the standard fixture plan (skip [1000, 2000] ms, mute
+/// [3000, 3500] ms over a 4 s tone): 3 s long, and the mute — landed at [2000, 2500] ms by
+/// the skip — is silent while the tone sounds either side of it.
+fn assert_baked_wav(path: &str) {
+    assert_eq!(std::fs::metadata(path).unwrap().len(), 44 + 3 * 48_000 * 4, "4 s minus the 1 s skip, 16-bit stereo");
+    let bytes = std::fs::read(path).unwrap();
+    let samples: Vec<i16> = bytes[44..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect();
+    let window = |from_ms: usize, to_ms: usize| &samples[from_ms * 48 * 2..to_ms * 48 * 2];
+    assert!(window(2100, 2400).iter().all(|&x| x == 0), "the muted span is silent");
+    assert!(window(400, 900).iter().any(|&x| x != 0), "tone before the edits");
+    assert!(window(2600, 2900).iter().any(|&x| x != 0), "tone after the mute");
+}
+
+#[test]
+fn export_bakes_applied_edits_into_the_file() {
+    let mut s = bake_session();
+    let cut_scratch = Scratch::new("bake-cut");
+    let cut = bake_cut(&cut_scratch, vec![bake_ann("a1", "language.profanity", 2, [3_000, 3_500]), bake_ann("a2", "language.slurs_hate", 4, [1_000, 2_000])]);
+    let dir = Scratch::new("bake-out");
+    let preset = "Waveform Audio 48 kHz 16-bit";
+    let raw = dir.path("raw.wav");
+    s.execute("file.exportMedia", json!({"preset": preset, "path": &raw, "wait": true})).unwrap();
+    let baked = dir.path("baked.wav");
+    let r = s.execute("file.exportMedia", json!({"preset": preset, "path": &baked, "wait": true, "applyEdits": true, "cutDir": cut})).unwrap();
+    assert_eq!(r["appliedEdits"], true, "{r}");
+    assert_eq!(r["removedMs"], 1_000, "{r}");
+    assert_eq!(r["mutedMs"], 500, "{r}");
+    assert!(std::fs::metadata(&baked).unwrap().len() < std::fs::metadata(&raw).unwrap().len(), "baked is shorter than raw");
+    assert_baked_wav(&baked);
+    // The video path bakes too: an image-sequence export writes 72 stills (3 s), not 96 (4 s).
+    let frames_dir = Scratch::new("bake-frames");
+    let v =
+        s.execute("file.exportMedia", json!({"path": frames_dir.path("frame.png"), "format": "png", "wait": true, "applyEdits": true, "cutDir": cut})).unwrap();
+    assert_eq!(v["result"]["frames"], 72, "{v}");
+    assert_eq!(files_in(&frames_dir.0).len(), 72, "{v}");
+    // The session timeline is untouched: still 4 s, and no clip was disabled in the project.
+    let q = s.active_sequence().unwrap();
+    assert_eq!(q.duration(), filmcraft_time::Tick(4 * filmcraft_time::TICKS_PER_SECOND));
+    assert!(q.audio_tracks[0].items.iter().all(|i| i.enabled), "baking must not disable the project's clips");
+}
+
+#[test]
+fn queued_export_bakes_applied_edits_at_add_time() {
+    let mut s = bake_session();
+    let cut_scratch = Scratch::new("bake-queue-cut");
+    let cut = bake_cut(&cut_scratch, vec![bake_ann("a1", "language.profanity", 2, [3_000, 3_500]), bake_ann("a2", "language.slurs_hate", 4, [1_000, 2_000])]);
+    let dir = Scratch::new("bake-queue-out");
+    let out = dir.path("queued.wav");
+    s.execute("export.queue.add", json!({"preset": "Waveform Audio 48 kHz 16-bit", "path": &out, "applyEdits": true, "cutDir": cut})).unwrap();
+    let items = queue(&mut s);
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["status"], "ready", "nothing encodes until the queue starts");
+    assert_eq!(items[0]["appliedEdits"], true, "{items:?}");
+    assert_eq!(items[0]["removedMs"], 1_000, "{items:?}");
+    assert_eq!(items[0]["mutedMs"], 500, "{items:?}");
+    s.execute("export.queue.start", json!({"wait": true})).unwrap();
+    assert_eq!(queue(&mut s)[0]["status"], "done");
+    assert_baked_wav(&out);
+}
+
+#[test]
+fn export_refuses_when_applied_edits_remove_the_whole_range() {
+    let mut s = bake_session();
+    let cut_scratch = Scratch::new("bake-all-cut");
+    let cut = bake_cut(&cut_scratch, vec![bake_ann("a1", "language.slurs_hate", 4, [0, 4_000])]);
+    let dir = Scratch::new("bake-all-out");
+    let out = dir.path("nothing.wav");
+    let err = s
+        .execute("file.exportMedia", json!({"preset": "Waveform Audio 48 kHz 16-bit", "path": &out, "wait": true, "applyEdits": true, "cutDir": cut}))
+        .unwrap_err();
+    assert!(err.to_string().contains("remove the whole export range"), "{err}");
+    assert!(!Path::new(&out).exists());
+    assert!(s.execute("export.queue.add", json!({"preset": "Waveform Audio 48 kHz 16-bit", "path": &out, "applyEdits": true, "cutDir": cut})).is_err());
+}
+
 #[test]
 fn ranges_resolve_and_sidecar_captions_are_written() {
     let mut s = demo();

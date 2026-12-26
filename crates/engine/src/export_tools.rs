@@ -10,6 +10,9 @@
 //!   [`ExportSettings`] JSON object in camelCase, merged over the preset) and a few flat
 //!   overrides (`format`, `width`/`height`, `fps`, `bitrateKbps`, …), plus `path`, `sequence` and
 //!   `range` (`entire` | `inOut` | `workArea` | `custom` with `start…` / `end…` times).
+//! - **Applied edits.** `applyEdits` + `cutDir` (direct, queued and Quick exports): the cut's
+//!   profile plan is baked into a cloned timeline — skips ripple-deleted, mutes silenced —
+//!   before rendering, so the file carries the edits; the session project is untouched.
 //! - **Queue** (session state, not saved with the project). `export.queue.add` snapshots the
 //!   project and resolves the settings; `export.queue.start` encodes the ready items one after
 //!   another as ordinary background jobs ([`crate::Job`], visible in `jobs.list`); the frontend's
@@ -508,6 +511,37 @@ fn write_sidecar(s: &Session, project: &Project, seq: ItemId, settings: &ExportS
     Ok(Some(path))
 }
 
+/// The applied plan `applyEdits` asks to bake into an export: built fresh from the cut's
+/// annotations and the session profile, so an export never bakes a stale playback plan.
+fn apply_plan_for(s: &Session, p: &Value, cmd: &str) -> Result<Option<Value>> {
+    if !bool_p(p, "applyEdits").unwrap_or(false) {
+        return Ok(None);
+    }
+    let cut = crate::review::cut_dir(p).map_err(|_| bad(cmd, "applyEdits needs cutDir: a cut folder with a review directory"))?;
+    Ok(Some(crate::review::apply::build_plan(&cut, &s.review_profile)?))
+}
+
+/// Bake `plan` into `project` for `seq` over `settings`' resolved range: the project to render
+/// (the untouched clone when the plan acts on nothing), whether edits were baked, and the
+/// removed/muted millisecond totals inside the range. `settings.range` becomes the baked range.
+fn bake_for_export(
+    s: &Session,
+    project: &Arc<Project>,
+    seq: ItemId,
+    settings: &mut ExportSettings,
+    plan: &Value,
+    cmd: &str,
+) -> Result<(Arc<Project>, bool, i64, i64)> {
+    let effective = filmcraft_export::export_range(project, seq, settings).map_err(|e| bad(cmd, e.to_string()))?;
+    match crate::review::apply::bake_plan(s, project, seq, effective, plan, cmd)? {
+        Some(b) => {
+            settings.range = Some(b.range);
+            Ok((b.project, true, b.removed_ms, b.muted_ms))
+        }
+        None => Ok((project.clone(), false, 0, 0)),
+    }
+}
+
 /// Run an export of `seq` in `project` as a background job (or now, with `wait`); returns the job id.
 pub fn spawn_export(s: &mut Session, project: Arc<Project>, seq: ItemId, mut settings: ExportSettings, label: String, wait: bool) -> Result<u64> {
     let format = settings.format;
@@ -622,6 +656,11 @@ pub fn export_media(s: &mut Session, p: &Value) -> Result<Value> {
     let (range, warnings) = range_with_warnings(s, &project, seq, p.get("range"), p, cmd)?;
     settings.range = range;
     settings.path = output_path(s, p, seq, &settings, None);
+    let plan = apply_plan_for(s, p, cmd)?;
+    let (project, applied, removed_ms, muted_ms) = match &plan {
+        Some(plan) => bake_for_export(s, &project, seq, &mut settings, plan, cmd)?,
+        None => (project, false, 0, 0),
+    };
     let wait = bool_p(p, "wait").unwrap_or(false);
     let path = settings.path.clone();
     let files = sequence_files(&project, seq, &settings);
@@ -630,6 +669,11 @@ pub fn export_media(s: &mut Session, p: &Value) -> Result<Value> {
     output_json(&mut out, &path, files);
     if let Some(pr) = preset {
         out["preset"] = json!(pr.name);
+    }
+    if applied {
+        out["appliedEdits"] = json!(true);
+        out["removedMs"] = json!(removed_ms);
+        out["mutedMs"] = json!(muted_ms);
     }
     if !wait {
         // where the job can be followed (#1544: it is not in `export.queue.list`, which only lists
@@ -676,6 +720,11 @@ pub struct QueueItem {
     /// The background job while encoding / after it ran.
     pub job: Option<u64>,
     pub error: Option<String>,
+    /// Whether `applyEdits` baked the cut's applied plan into this item, and the skip/mute
+    /// totals (milliseconds) that fell inside its range.
+    pub applied_edits: bool,
+    pub applied_removed_ms: i64,
+    pub applied_muted_ms: i64,
     /// The project as it was when the item was queued.
     #[serde(skip)]
     pub project: Arc<Project>,
@@ -734,6 +783,9 @@ fn item_json(s: &Session, it: &QueueItem) -> Value {
         "statusText": status_text,
         "job": it.job,
         "error": it.error,
+        "appliedEdits": it.applied_edits,
+        "removedMs": it.applied_removed_ms,
+        "mutedMs": it.applied_muted_ms,
         "offlineMedia": it.job.map_or_else(|| json!([]), |j| offline_media_json(s, j)),
         // the finished export's report, as `file.exportMedia` and `jobs.list` give it: the encoder
         // that ran and its warnings (`null` until it is done, and when it failed)
@@ -824,6 +876,7 @@ fn queue_add(s: &mut Session, p: &Value) -> Result<Value> {
         _ => vec![p.get("range")],
     };
     let project = s.project.clone();
+    let plan = apply_plan_for(s, p, cmd)?;
     let many = seqs.len() * ranges.len() > 1;
     let mut ids = Vec::new();
     let mut n = 0usize;
@@ -843,10 +896,16 @@ fn queue_add(s: &mut Session, p: &Value) -> Result<Value> {
             let suffix = if many && (ranges.len() > 1 || str_p(p, "path").is_some_and(|x| !is_folder(&expand_home(x)))) { Some(n) } else { None };
             st.path = output_path(s, p, seq, &st, suffix);
             n += 1;
-            items.push((seq, st));
+            // Bake at add time: the item snapshots the baked project and mapped range, so the
+            // queue encodes exactly what was queued, whatever changes afterwards.
+            let (item_project, applied, removed_ms, muted_ms) = match &plan {
+                Some(plan) => bake_for_export(s, &project, seq, &mut st, plan, cmd)?,
+                None => (project.clone(), false, 0, 0),
+            };
+            items.push((seq, st, item_project, applied, removed_ms, muted_ms));
         }
     }
-    for (seq, st) in items {
+    for (seq, st, item_project, applied, removed_ms, muted_ms) in items {
         s.export_queue.next_id += 1;
         let id = s.export_queue.next_id;
         let name = s.project.item(seq).map(|i| i.name.clone()).unwrap_or_default();
@@ -859,7 +918,10 @@ fn queue_add(s: &mut Session, p: &Value) -> Result<Value> {
             status: QueueStatus::Ready,
             job: None,
             error: None,
-            project: project.clone(),
+            applied_edits: applied,
+            applied_removed_ms: removed_ms,
+            applied_muted_ms: muted_ms,
+            project: item_project,
         });
         ids.push(id);
     }
@@ -1001,6 +1063,11 @@ fn quick(s: &mut Session, p: &Value) -> Result<Value> {
     let (range, warnings) = range_with_warnings(s, &project, seq, q.get("range"), &q, cmd)?;
     settings.range = range;
     settings.path = output_path(s, &q, seq, &settings, None);
+    let plan = apply_plan_for(s, p, cmd)?;
+    let (project, applied, removed_ms, muted_ms) = match &plan {
+        Some(plan) => bake_for_export(s, &project, seq, &mut settings, plan, cmd)?,
+        None => (project, false, 0, 0),
+    };
     let wait = bool_p(p, "wait").unwrap_or(false);
     let path = settings.path.clone();
     let files = sequence_files(&project, seq, &settings);
@@ -1008,6 +1075,11 @@ fn quick(s: &mut Session, p: &Value) -> Result<Value> {
     let used = preset.map(|x| x.name).unwrap_or(name);
     s.export_queue.quick_preset = Some(used.clone());
     let mut out = json!({"job": id, "preset": used, "warnings": warnings});
+    if applied {
+        out["appliedEdits"] = json!(true);
+        out["removedMs"] = json!(removed_ms);
+        out["mutedMs"] = json!(muted_ms);
+    }
     output_json(&mut out, &path, files);
     Ok(out)
 }
@@ -1250,7 +1322,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec(
             "export.queue.add",
             "Send to Export Queue",
-            r#"{…settings params,"path":str|dir?,"sequences":[id]?,"ranges":[range]?,"start":bool?,"wait":bool?}"#,
+            r#"{…settings params,"path":str|dir?,"sequences":[id]?,"ranges":[range]?,"start":bool?,"wait":bool?,"applyEdits":bool?,"cutDir":path?}"#,
             has_seq,
             queue_add,
             true,
@@ -1263,7 +1335,14 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec("export.queue.remove", "Remove Queued Export", r#"{"id":id}"#, always, queue_remove, true),
         spec("export.queue.move", "Reorder Queued Export", r#"{"id":id,"to":index?,"by":int?}"#, always, queue_move, true),
         spec("export.queue.clear", "Clear Finished Exports", r#"{"all":bool=false}"#, always, queue_clear, true),
-        spec("export.quick", "Quick Export", r#"{"preset":str?,"path":str?,"wait":bool?, …settings params}"#, has_seq, quick, true),
+        spec(
+            "export.quick",
+            "Quick Export",
+            r#"{"preset":str?,"path":str?,"wait":bool?,"applyEdits":bool?,"cutDir":path?, …settings params}"#,
+            has_seq,
+            quick,
+            true,
+        ),
     ]
 }
 

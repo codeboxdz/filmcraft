@@ -479,7 +479,15 @@ fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Opt
         if let Some(job) = active_export_job(app) {
             job.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         } else {
-            match app.session.execute("file.exportMedia", export_params(app)) {
+            // Player exports always bake the open cut's applied edits (skips removed, mutes
+            // silenced): this screen is the delivery audition, so its files carry them whether
+            // or not playback applying is toggled on.
+            let mut p = export_params(app);
+            if !cut_path.is_empty() {
+                p["applyEdits"] = json!(true);
+                p["cutDir"] = json!(cut_path);
+            }
+            match app.session.execute("file.exportMedia", p) {
                 Ok(v) => app.ui.status = tlf!("Exporting {path}", path = v["path"].as_str().unwrap_or("")),
                 Err(e) => app.ui.status = e.to_string(),
             }
@@ -489,6 +497,10 @@ fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Opt
         let mut p = export_params(app);
         if app.ui.export.preset != CUSTOM {
             p["preset"] = json!(app.ui.export.preset);
+        }
+        if !cut_path.is_empty() {
+            p["applyEdits"] = json!(true);
+            p["cutDir"] = json!(cut_path);
         }
         match app.session.execute("export.queue.add", p) {
             Ok(_) => app.ui.status = tl!("Added to the export queue").into(),

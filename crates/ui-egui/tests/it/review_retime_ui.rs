@@ -769,6 +769,41 @@ fn export_player_view_shows_the_plan_bands_and_applies_on_toggle() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// The Player's Send to Queue bakes the open cut's applied edits into the queued item —
+/// even with the Apply toggle off, because the Player is the delivery audition: its files
+/// carry the edits. The item snapshots the bake (removed/muted totals inside its range).
+#[test]
+fn export_player_send_to_queue_bakes_the_applied_edits() {
+    let cut = scratch_cut();
+    let ann = |id: &str, slug: &str, tier: u64, span: [i64; 2]| {
+        serde_json::json!({"id": id, "cut": "cut", "span_ms": span, "topic": {"slug": slug, "tier": tier},
+                           "state": "validated", "created_ms": 1, "updated_ms": 1})
+    };
+    let ann_path = cut.join("review/annotations.json");
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&ann_path).unwrap()).unwrap();
+    file["annotations"] = serde_json::json!([ann("a1", "language.profanity", 2, [1_000, 9_000]), ann("a2", "sex.nudity", 4, [2_000, 4_000]),]);
+    std::fs::write(&ann_path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    d.ok("ui.set", serde_json::json!({"mode": "export", "export": {"view": "player"}}));
+    d.frames(4);
+    assert!(!d.harness.state().ui.review_panel.apply_on, "the bake must not depend on the playback toggle");
+    assert!(d.has("export.sendToQueue"), "the Player sidebar shows Send to Queue");
+    d.click("export.sendToQueue");
+    d.frames(3);
+    let items = d.ok("engine.execute", serde_json::json!({"command": "export.queue.list", "params": {}}));
+    let items = items["items"].as_array().expect("the queue lists its items");
+    assert_eq!(items.len(), 1, "one item was queued: {items:?}");
+    assert_eq!(items[0]["appliedEdits"], true, "the queued item carries the bake: {items:?}");
+    // Frame-snapped at the demo sequence's 23.976 fps, so totals land within a frame of the plan's.
+    let removed = items[0]["removedMs"].as_i64().unwrap();
+    let muted = items[0]["mutedMs"].as_i64().unwrap();
+    assert!((2_000 - 25..=2_000 + 25).contains(&removed), "the nudity skip [2000, 4000]: {items:?}");
+    assert!((6_000 - 25..=6_000 + 25).contains(&muted), "the profanity mute around the skip: {items:?}");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// Regression (owner-found): turning Apply on stores the playback ranges, but an annotation
 /// created afterwards only refreshed the displayed plan — the stored ranges never gained its
 /// mute, so Player playback played it aloud. Creating one through the real shortcut flow must
