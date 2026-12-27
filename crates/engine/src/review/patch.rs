@@ -1,8 +1,9 @@
 //! Patch and external-edit jobs (Steps 5–6): a Program frame or clip range, out and back.
 //!
-//! The reviewer marks a span, draws a rectangle on the Program monitor, and exports that frame at
-//! the span's start with the rectangle as a white-on-black mask, into
-//! `<cut>/review/patches/<job>/` (`frame.png`, `mask.png`, `patch.json`). A clip job instead
+//! The reviewer marks a span, draws a rectangle on the Program monitor, and exports every frame
+//! of the span (`frame_00000.png`, `frame_00001.png`, …; `frame.png` is the first of them) with
+//! the rectangle as a white-on-black mask, into `<cut>/review/patches/<job>/` (plus `patch.json`).
+//! A clip job instead
 //! exports the whole span as a high-quality H.264 `range.mp4` (plus `frame.png`/`mask.png` at the
 //! span start, for tools that want them). An external tool returns a result file; `review.patchApply`
 //! imports it into the Project and places it on a new video track over the main track for the job's
@@ -139,12 +140,17 @@ fn write_job_file(s: &Session, dir: &Path, name: &str, bytes: &[u8]) -> Result<S
     Ok(path)
 }
 
-/// Render the span-start frame and its rectangle mask (the still a clip job also carries).
-fn start_frame_and_mask(s: &Session, setup: &JobSetup, cmd: &str) -> Result<(filmcraft_render::Image, filmcraft_render::Image)> {
-    let provider = s.media.full_res_provider(s.project.clone(), s.services.clone());
+/// Render one Program frame of the job's sequence at `tick`, full size.
+fn render_program_frame(
+    s: &Session,
+    provider: &dyn filmcraft_render::SourceProvider,
+    setup: &JobSetup,
+    tick: Tick,
+    cmd: &str,
+) -> Result<filmcraft_render::Image> {
     let _ = filmcraft_media::pending::take();
     let opts = filmcraft_render::RenderOptions { scale: 1.0, captions: true, ..Default::default() };
-    let img = filmcraft_render::render_sequence(&s.project, setup.seq_id, setup.start, opts, &provider);
+    let img = filmcraft_render::render_sequence(&s.project, setup.seq_id, tick, opts, provider);
     if filmcraft_media::pending::take() {
         return Err(crate::EngineError::Other("the frame is still loading; export it again in a moment".into()));
     }
@@ -156,13 +162,18 @@ fn start_frame_and_mask(s: &Session, setup: &JobSetup, cmd: &str) -> Result<(fil
     if w < 1 || h < 1 || i64::try_from(w).unwrap_or(i64::MAX) > frame_w || i64::try_from(h).unwrap_or(i64::MAX) > frame_h {
         return Err(bad(cmd, "the rendered frame does not match the sequence size"));
     }
-    // One opaque white rectangle on opaque black: the mask every inpainting tool reads the same way.
+    Ok(img)
+}
+
+/// The rectangle mask over a `w`×`h` frame: one opaque white rectangle on opaque black, the mask
+/// every inpainting tool reads the same way.
+fn rect_mask(w: usize, h: usize, rect: (i64, i64, i64, i64)) -> filmcraft_render::Image {
     let mut mask = filmcraft_render::Image::filled(w, h, [0.0, 0.0, 0.0, 1.0]);
     let (rx, ry, rw, rh) = (
-        usize::try_from(setup.rect.0).unwrap_or(0),
-        usize::try_from(setup.rect.1).unwrap_or(0),
-        usize::try_from(setup.rect.2).unwrap_or(0),
-        usize::try_from(setup.rect.3).unwrap_or(0),
+        usize::try_from(rect.0).unwrap_or(0),
+        usize::try_from(rect.1).unwrap_or(0),
+        usize::try_from(rect.2).unwrap_or(0),
+        usize::try_from(rect.3).unwrap_or(0),
     );
     for row in ry..(ry + rh).min(h) {
         for col in rx..(rx + rw).min(w) {
@@ -172,6 +183,14 @@ fn start_frame_and_mask(s: &Session, setup: &JobSetup, cmd: &str) -> Result<(fil
             mask.px[at + 2] = 1.0;
         }
     }
+    mask
+}
+
+/// Render the span-start frame and its rectangle mask (the still a clip job also carries).
+fn start_frame_and_mask(s: &Session, setup: &JobSetup, cmd: &str) -> Result<(filmcraft_render::Image, filmcraft_render::Image)> {
+    let provider = s.media.full_res_provider(s.project.clone(), s.services.clone());
+    let img = render_program_frame(s, &provider, setup, setup.start, cmd)?;
+    let mask = rect_mask(img.w, img.h, setup.rect);
     Ok((img, mask))
 }
 
@@ -199,24 +218,43 @@ fn job_sidecar(s: &Session, setup: &JobSetup, kind: &str, job_id: &str, now: i64
     Ok(sidecar)
 }
 
-/// Export the Program frame at `startTick` with the `rect` mask, for `endTick`'s span.
+/// Export every frame of the span (`frame_00000.png`, `frame_00001.png`, …) with the first frame
+/// also as `frame.png`, plus the `rect` mask, for an external per-frame edit. The folder is the
+/// job's own `review/patches/<job>/`, created for the export.
 pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.patchExport";
     let setup = job_setup(s, p, CMD)?;
-    let (img, mask) = start_frame_and_mask(s, &setup, CMD)?;
-    let (w, h) = (img.w, img.h);
-    let frame_bytes =
-        filmcraft_export::still::encode(&img, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
-    let mask_bytes =
-        filmcraft_export::still::encode(&mask, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
-
     let (job_id, dir, now) = new_job_dir(s, &setup.cut)?;
-    let frame_path = write_job_file(s, &dir, "frame.png", &frame_bytes)?;
+    let provider = s.media.full_res_provider(s.project.clone(), s.services.clone());
+    let (f0, f1) = (setup.rate.frame_at(setup.start), setup.rate.frame_at(setup.end));
+    let mut first: Option<Vec<u8>> = None;
+    let mut size = (0u32, 0u32);
+    let mut frames: u64 = 0;
+    for (i, f) in (f0..f1).enumerate() {
+        let img = render_program_frame(s, &provider, &setup, setup.rate.tick_of(f), CMD)?;
+        if i == 0 {
+            size = (u32::try_from(img.w).unwrap_or(0), u32::try_from(img.h).unwrap_or(0));
+        }
+        let bytes =
+            filmcraft_export::still::encode(&img, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+        if first.is_none() {
+            first = Some(bytes.clone());
+        }
+        write_job_file(s, &dir, &format!("frame_{i:05}.png"), &bytes)?;
+        frames += 1;
+    }
+    let Some(first) = first else {
+        return Err(bad(CMD, "the patch span contains no frames"));
+    };
+    let mask_bytes = filmcraft_export::still::encode(&rect_mask(size.0 as usize, size.1 as usize, setup.rect), filmcraft_export::still::StillFormat::Png, 8)
+        .map_err(|e| crate::EngineError::Other(e.to_string()))?;
+
+    let frame_path = write_job_file(s, &dir, "frame.png", &first)?;
     let mask_path = write_job_file(s, &dir, "mask.png", &mask_bytes)?;
-    let sidecar = job_sidecar(s, &setup, "patch", &job_id, now, (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0)), json!({}))?;
+    let sidecar = job_sidecar(s, &setup, "patch", &job_id, now, size, json!({"frames": frames, "framePattern": "frame_%05d.png"}))?;
     let sidecar_path =
         write_job_file(s, &dir, "patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
-    s.toast(format!("Patch exported to {}", dir.display()));
+    s.toast(format!("Patch frames exported to {}", dir.display()));
     Ok(json!({
         "job": job_id,
         "kind": "patch",
@@ -224,12 +262,14 @@ pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
         "frame": frame_path,
         "mask": mask_path,
         "sidecar": sidecar_path,
+        "frames": frames,
+        "framePattern": "frame_%05d.png",
         "startTick": setup.start.0,
         "endTick": setup.end.0,
         "startMs": sidecar["startMs"],
         "endMs": sidecar["endMs"],
-        "frameWidth": w,
-        "frameHeight": h,
+        "frameWidth": size.0,
+        "frameHeight": size.1,
         "rect": sidecar["rect"],
     }))
 }
@@ -249,13 +289,18 @@ pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
     if s.services.export_in_memory() {
         return Err(bad(CMD, "clip export needs a filesystem: this session writes exports in memory"));
     }
+    // Audio rides along by default; `audio: false` is the caller's explicit opt-out.
+    let include_audio = match p.get("audio") {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| bad(CMD, "audio must be a boolean"))?,
+    };
     let range_path = dir.join("range.mp4").to_string_lossy().into_owned();
     let settings = filmcraft_export::ExportSettings {
         format: filmcraft_export::Format::H264,
         path: range_path.clone(),
         range: Some(filmcraft_time::TimeRange::new(setup.start, setup.end - setup.start)),
         scale: 1.0,
-        include_audio: true,
+        include_audio,
         bitrate_mode: filmcraft_export::BitrateMode::Crf,
         crf: 8.0,
         ..filmcraft_export::ExportSettings::default()
@@ -276,7 +321,7 @@ pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
         &job_id,
         now,
         (u32::try_from(img.w).unwrap_or(0), u32::try_from(img.h).unwrap_or(0)),
-        json!({"rangeFile": "range.mp4", "frames": report.frames}),
+        json!({"rangeFile": "range.mp4", "frames": report.frames, "audio": include_audio}),
     )?;
     let sidecar_path =
         write_job_file(s, &dir, "patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
@@ -290,6 +335,7 @@ pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
         "mask": mask_path,
         "sidecar": sidecar_path,
         "frames": report.frames,
+        "audio": include_audio,
         "startTick": setup.start.0,
         "endTick": setup.end.0,
         "startMs": sidecar["startMs"],
@@ -473,6 +519,13 @@ mod tests {
         }
         let frame = image::load_from_memory(&std::fs::read(dir.join("frame.png")).unwrap()).unwrap().to_rgba8();
         assert_eq!(frame.dimensions(), (128, 72));
+        // Every frame of the span (24..72 at 24 fps) is written, numbered from 00000.
+        assert_eq!(out["frames"], 48, "{out}");
+        assert_eq!(out["framePattern"], "frame_%05d.png", "{out}");
+        for i in [0, 1, 47] {
+            assert!(dir.join(format!("frame_{i:05}.png")).is_file(), "frame {i} was written");
+        }
+        assert!(!dir.join("frame_00048.png").exists(), "no frame past the span end");
         let mask = image::load_from_memory(&std::fs::read(dir.join("mask.png")).unwrap()).unwrap().to_rgba8();
         assert_eq!(mask.dimensions(), (128, 72));
         for (x, y) in [(0, 0), (31, 18), (32, 17), (96, 20), (127, 71)] {
@@ -482,6 +535,8 @@ mod tests {
             assert_eq!(mask.get_pixel(x, y).0, [255, 255, 255, 255], "inside the rect is white at {x},{y}");
         }
         let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("patch.json")).unwrap()).unwrap();
+        assert_eq!(sidecar["frames"], 48);
+        assert_eq!(sidecar["framePattern"], "frame_%05d.png");
         assert_eq!(sidecar["rect"], json!({"x": 32, "y": 18, "w": 64, "h": 36}));
         assert_eq!(sidecar["frameWidth"], 128);
         assert!(sidecar["endTick"].as_i64().unwrap() > sidecar["startTick"].as_i64().unwrap());
@@ -552,6 +607,22 @@ mod tests {
         let jobs = listed["patches"].as_array().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0]["kind"], "clip");
+        // Audio rides along by default, and the sidecar says so.
+        assert_eq!(out["audio"], true, "{out}");
+        assert_eq!(sidecar["audio"], true, "{sidecar}");
+        let has_audio = |s: &mut Session, path: &Path| {
+            let imported = s.execute("file.import", json!({"paths": [path.to_str().unwrap()]})).unwrap();
+            let item = ItemId(imported["items"][0].as_u64().unwrap());
+            matches!(s.project.item(item).map(|pi| &pi.kind), Some(filmcraft_project::ItemKind::Media(m)) if m.info.audio().is_some())
+        };
+        assert!(has_audio(&mut s, &dir.join("range.mp4")), "the exported range carries an audio stream");
+        // …and `audio: false` is an explicit opt-out, not a silent default.
+        let mut silent_params = export_params(&cut);
+        silent_params["audio"] = json!(false);
+        let silent = export_clip(&mut s, &silent_params).unwrap();
+        assert_eq!(silent["audio"], false, "{silent}");
+        let silent_dir = PathBuf::from(silent["dir"].as_str().unwrap());
+        assert!(!has_audio(&mut s, &silent_dir.join("range.mp4")), "audio: false exports no audio stream");
         std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
     }
 

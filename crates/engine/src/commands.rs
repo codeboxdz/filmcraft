@@ -4357,7 +4357,7 @@ fn build() -> Vec<CommandSpec> {
     ));
     v.push(cmd!(
         "review.patchExport",
-        "Export patch frame",
+        "Export frames",
         [],
         None,
         r#"{"cutDir":path,"rect":{"x":int,"y":int,"w":int,"h":int},"startTick":int,"endTick":int}"#,
@@ -4379,7 +4379,7 @@ fn build() -> Vec<CommandSpec> {
         "Export clip range",
         [],
         None,
-        r#"{"cutDir":path,"rect":{"x":int,"y":int,"w":int,"h":int},"startTick":int,"endTick":int}"#,
+        r#"{"cutDir":path,"rect":{"x":int,"y":int,"w":int,"h":int},"startTick":int,"endTick":int,"audio":bool=true}"#,
         always,
         crate::review::patch::export_clip
     ));

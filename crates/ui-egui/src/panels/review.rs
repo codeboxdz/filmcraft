@@ -115,6 +115,10 @@ pub struct State {
     /// Whether importing a clip result also brings its audio back (off by default). Never persisted.
     #[serde(skip)]
     pub patch_audio: bool,
+    /// Whether Export clip range includes audio (on unless turned off here; `None` is the
+    /// default-on state). Never persisted.
+    #[serde(skip)]
+    pub patch_export_audio: Option<bool>,
     /// The last `review.applyPlan` result for the open cut (Step 6). Never persisted.
     #[serde(skip)]
     pub apply_plan: Option<Value>,
@@ -829,17 +833,26 @@ fn patch_span(app: &FilmcraftApp, state: &State) -> Option<(Tick, Tick, String)>
     Some((rate.tick_of(frames(start_ms)), rate.tick_of(frames(end_ms)), from.to_string()))
 }
 
-fn run_export(app: &mut FilmcraftApp, state: &mut State, seq_size: Option<(u32, u32)>, span: Option<(Tick, Tick, String)>, command: &str, wording: &str) {
+fn run_export(
+    app: &mut FilmcraftApp,
+    state: &mut State,
+    seq_size: Option<(u32, u32)>,
+    span: Option<(Tick, Tick, String)>,
+    command: &str,
+    wording: &str,
+    audio: Option<bool>,
+) {
     let (Some((fw, fh)), Some(rect), Some((start, end, _))) = (seq_size, state.patch_rect, span) else { return };
     let (fw, fh) = (i64::from(fw), i64::from(fh));
     let x = ((rect[0] * fw as f64).round() as i64).clamp(0, (fw - 1).max(0));
     let y = ((rect[1] * fh as f64).round() as i64).clamp(0, (fh - 1).max(0));
     let w = (((rect[2] * fw as f64).round() as i64).max(1)).min(fw - x);
     let h = (((rect[3] * fh as f64).round() as i64).max(1)).min(fh - y);
-    match app
-        .session
-        .execute(command, json!({"cutDir": state.cut_path.trim(), "rect": {"x": x, "y": y, "w": w, "h": h}, "startTick": start.0, "endTick": end.0}))
-    {
+    let mut params = json!({"cutDir": state.cut_path.trim(), "rect": {"x": x, "y": y, "w": w, "h": h}, "startTick": start.0, "endTick": end.0});
+    if let Some(audio) = audio {
+        params["audio"] = json!(audio);
+    }
+    match app.session.execute(command, params) {
         Ok(v) => {
             state.message = tlf!("{wording} exported to {dir}.", wording = wording, dir = v["dir"].as_str().unwrap_or_default()).to_string();
             refresh_patches(app, state);
@@ -915,15 +928,19 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
         });
         let can_export = state.detail.is_some() && seq_size.is_some() && state.patch_rect.is_some() && span.is_some();
         ui.horizontal_wrapped(|ui| {
-            let export = ui.add_enabled(can_export, egui::Button::new(tl!("Export patch frame")));
-            app.auto.add_response("review.patch.export", &export, tl!("Export patch frame and mask"));
+            let export = ui.add_enabled(can_export, egui::Button::new(tl!("Export frames")));
+            app.auto.add_response("review.patch.export", &export, tl!("Export frames and mask"));
             if export.clicked() {
-                run_export(app, state, seq_size, span.clone(), "review.patchExport", tl!("Patch"));
+                run_export(app, state, seq_size, span.clone(), "review.patchExport", tl!("Frames"), None);
             }
             let clip = ui.add_enabled(can_export, egui::Button::new(tl!("Export clip range")));
             app.auto.add_response("review.clip.export", &clip, tl!("Export the span as a clip for an external edit"));
+            let mut export_audio = state.patch_export_audio.unwrap_or(true);
+            let c = ui.checkbox(&mut export_audio, tl!("Audio"));
+            app.auto.add_response("review.clip.exportAudio", &c, tl!("Audio (export clip range with audio)"));
+            state.patch_export_audio = Some(export_audio);
             if clip.clicked() {
-                run_export(app, state, seq_size, span.clone(), "review.clipExport", tl!("Clip"));
+                run_export(app, state, seq_size, span.clone(), "review.clipExport", tl!("Clip"), Some(export_audio));
             }
         });
         let jobs = state.patch_jobs.clone();
