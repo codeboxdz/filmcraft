@@ -2,7 +2,8 @@
 //!
 //! The model is Warnwatch's, ported: a **profile** (`warnwatch.profile/1`, a user preference kept
 //! in the data dir, not in the cut) says per topic or category prefix what to do — `skip`, `mute`,
-//! `patch` (accepted AI edit, else cut), `blur` (rendered as a cut until there is a bbox), or
+//! `patch` (accepted AI edit; without one the span is left in place — patching never cuts on
+//! its own), `blur` (rendered as a cut until there is a bbox), or
 //! `none` — gated by rule (`ignore` / `warn` from a severity / `always`). [`build_plan`] turns a
 //! cut's annotations and accepted edits into the effective plan: cuts are the merged union and
 //! beat everything inside them; mutes and patches survive only outside the cuts. That plan is the
@@ -227,8 +228,9 @@ fn subtract_cuts(range: (i64, i64), cuts: &[(i64, i64)]) -> Vec<(i64, i64)> {
 }
 
 /// The annotations the profile acts on, as skip/mute/patch edits. A `patch` action uses the
-/// annotation's accepted AI edit (over the edit's own span) and falls back to a cut without one,
-/// saying so; one edit serving several annotations produces one patch.
+/// annotation's accepted AI edit (over the edit's own span); without one it stays a patch over
+/// the annotation's span — listed, never cut — saying so. One edit serving several annotations
+/// produces one patch.
 fn approved_edits(cut: &Path, profile: &Profile) -> Result<Vec<PlanEdit>> {
     const CMD: &str = "review.applyPlan";
     let ann_path = cut.join("review/annotations.json");
@@ -276,11 +278,11 @@ fn approved_edits(cut: &Path, profile: &Profile) -> Result<Vec<PlanEdit>> {
                     annotation_id: Some(a.id.clone()),
                     topic: a.topic.slug.clone(),
                     tier: a.topic.tier,
-                    action: "skip".to_string(),
+                    action: "patch".to_string(),
                     start_ms: s,
                     end_ms: e,
                     edit_id: None,
-                    fallback: Some("no accepted AI edit → the moment is cut".to_string()),
+                    fallback: Some("no accepted AI edit → left in place (patch does not cut)".to_string()),
                 }),
             }
             continue;
@@ -618,19 +620,27 @@ mod tests {
         // a2 below severity, a7 global: neither acts.
         let acted: Vec<&str> = plan["edits"].as_array().unwrap().iter().filter_map(|e| e["annotationId"].as_str()).collect();
         assert_eq!(acted, ["a1", "a3", "a4", "a5", "a6"], "{acted:?}");
-        // Cuts: a3 [1500,2500] and a4 [10000,12000] and the a6 fallback [20000,21000].
-        assert_eq!(plan["skips"], json!([[1500, 2500], [10000, 12000], [20000, 21000]]));
+        // Cuts: a3 [1500,2500] and a4 [10000,12000]. a6's patch has no accepted edit, so it
+        // is listed as a patch and never cut: it appears in neither skips nor mutes.
+        assert_eq!(plan["skips"], json!([[1500, 2500], [10000, 12000]]));
         // The profanity mute loses its second half to the slur cut.
         assert_eq!(plan["mutes"], json!([[1000, 1500]]));
-        assert_eq!(plan["removedMs"], 1000 + 2000 + 1000);
+        assert_eq!(plan["removedMs"], 1000 + 2000);
         assert_eq!(plan["mutedMs"], 500);
-        // The accepted edit patches over its own (wider) span, minus a4's cut inside it.
-        assert_eq!(plan["patches"], json!([{"editId": "edt_1", "annotationId": "a5", "startMs": 12000, "endMs": 13500}]));
-        assert_eq!(plan["patchedMs"], 1500);
-        // a6 has no accepted edit: cut instead, with the fallback said out loud.
+        // The accepted edit patches over its own (wider) span, minus a4's cut inside it;
+        // a6's patch waits (editId null) over its annotation span.
+        assert_eq!(
+            plan["patches"],
+            json!([
+                {"editId": "edt_1", "annotationId": "a5", "startMs": 12000, "endMs": 13500},
+                {"editId": null, "annotationId": "a6", "startMs": 20000, "endMs": 21000},
+            ])
+        );
+        assert_eq!(plan["patchedMs"], 1500 + 1000);
+        // a6 has no accepted edit: left in place as a patch, with the fallback said out loud.
         let a6 = plan["edits"].as_array().unwrap().iter().find(|e| e["annotationId"] == "a6").unwrap();
-        assert_eq!(a6["action"], "skip");
-        assert_eq!(a6["fallback"], "no accepted AI edit → the moment is cut");
+        assert_eq!(a6["action"], "patch");
+        assert_eq!(a6["fallback"], "no accepted AI edit → left in place (patch does not cut)");
         // a1's mute is partly swallowed by a3's cut.
         let note = plan["notes"].as_array().unwrap().iter().find(|n| n["annotationId"] == "a1").unwrap();
         assert_eq!(note["absorbed"], "partly");
