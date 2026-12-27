@@ -2,8 +2,10 @@
 //!
 //! The reviewer marks a span, draws a rectangle on the Program monitor, and exports every frame
 //! of the span (`frame_00000.png`, `frame_00001.png`, …; `frame.png` is the first of them) with
-//! the rectangle as a white-on-black mask, into `<cut>/review/patches/<job>/` (plus `patch.json`).
-//! A clip job instead
+//! the rectangle as a white-on-black mask, into `<cut>/review/patches/patch_<startMs>-<endMs>/`
+//! (plus `patch.json`). The folder is named by the span's timings, so one annotation always maps
+//! to the same folder — for both export kinds and for re-exports, whose sidecar merges into the
+//! existing one. A clip job instead
 //! exports the whole span as a high-quality H.264 `range.mp4` (plus `frame.png`/`mask.png` at the
 //! span start, for tools that want them). An external tool returns a result file; `review.patchApply`
 //! imports it into the Project and places it on a new video track over the main track for the job's
@@ -33,6 +35,10 @@ struct Job {
     frame_h: u32,
     rect: (i64, i64, i64, i64),
     created_ms: i64,
+    /// The clip artifact's file name when the span was also exported as a clip range.
+    range_file: Option<String>,
+    /// How many per-frame PNGs the span was exported as, when it was.
+    frame_count: Option<u64>,
 }
 
 fn patches_dir(cut: &Path) -> PathBuf {
@@ -57,6 +63,8 @@ fn parse_job(job: &Value, dir: &Path) -> Result<Job> {
         frame_h: u32::try_from(num("frameHeight")?).map_err(|_| bad_job("frameHeight"))?,
         rect: (field("x")?, field("y")?, field("w")?, field("h")?),
         created_ms: job.get("createdMs").and_then(Value::as_i64).unwrap_or(0),
+        range_file: job.get("rangeFile").and_then(Value::as_str).map(str::to_string),
+        frame_count: job.get("frameCount").and_then(Value::as_u64),
     })
 }
 
@@ -123,15 +131,19 @@ fn job_setup(s: &Session, p: &Value, cmd: &str) -> Result<JobSetup> {
     Ok(JobSetup { cut, seq_id, rect, rate, start, end })
 }
 
-fn new_job_dir(s: &Session, cut: &Path) -> Result<(String, PathBuf, i64)> {
-    let now = now_ms();
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-    let job_id = format!("patch_{now}_{nanos:x}");
-    let dir = patches_dir(cut).join(&job_id);
+/// The job folder for a span: named by its timings (`patch_<startMs>-<endMs>`), so the same
+/// annotation always lands in the same folder — Export frames, Export clip range and re-exports
+/// alike — instead of a fresh timestamped folder per click.
+fn job_dir(s: &Session, setup: &JobSetup) -> Result<(String, PathBuf)> {
+    let fps = sequence_fps("review.patches", s)?;
+    let start_ms = fps.frame_to_ms(setup.rate.frame_at(setup.start));
+    let end_ms = fps.frame_to_ms(setup.rate.frame_at(setup.end));
+    let job_id = format!("patch_{start_ms:06}-{end_ms:06}");
+    let dir = patches_dir(&setup.cut).join(&job_id);
     if !s.services.export_in_memory() {
         std::fs::create_dir_all(&dir).map_err(|e| crate::EngineError::Other(format!("{}: {e}", dir.display())))?;
     }
-    Ok((job_id, dir, now))
+    Ok((job_id, dir))
 }
 
 fn write_job_file(s: &Session, dir: &Path, name: &str, bytes: &[u8]) -> Result<String> {
@@ -218,13 +230,38 @@ fn job_sidecar(s: &Session, setup: &JobSetup, kind: &str, job_id: &str, now: i64
     Ok(sidecar)
 }
 
+/// Merge a fresh sidecar into the folder's existing one (the same span exported again, or the
+/// other export kind joining the same timing-named folder): fresh fields win, fields the fresh
+/// sidecar does not carry (the other kind's artifact) survive, the original `createdMs` is kept,
+/// `kind` follows the artifacts present, and the legacy `frames` count follows the PNG frames
+/// when there are any, else the clip's frames.
+fn merge_sidecar(dir: &Path, fresh: Value) -> Value {
+    let mut merged: Value = std::fs::read(dir.join("patch.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_else(|| json!({}));
+    let created = merged.get("createdMs").cloned();
+    match (merged.as_object_mut(), fresh.as_object()) {
+        (Some(m), Some(f)) => {
+            for (k, v) in f {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        _ => merged = fresh.clone(),
+    }
+    if let Some(created) = created {
+        merged["createdMs"] = created;
+    }
+    merged["frames"] = merged.get("frameCount").cloned().or_else(|| merged.get("rangeFrames").cloned()).unwrap_or(json!(0));
+    merged["kind"] = json!(if merged.get("rangeFile").is_some() { "clip" } else { "patch" });
+    merged
+}
+
 /// Export every frame of the span (`frame_00000.png`, `frame_00001.png`, …) with the first frame
 /// also as `frame.png`, plus the `rect` mask, for an external per-frame edit. The folder is the
 /// job's own `review/patches/<job>/`, created for the export.
 pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.patchExport";
     let setup = job_setup(s, p, CMD)?;
-    let (job_id, dir, now) = new_job_dir(s, &setup.cut)?;
+    let (job_id, dir) = job_dir(s, &setup)?;
+    let now = now_ms();
     let provider = s.media.full_res_provider(s.project.clone(), s.services.clone());
     let (f0, f1) = (setup.rate.frame_at(setup.start), setup.rate.frame_at(setup.end));
     let mut first: Option<Vec<u8>> = None;
@@ -251,7 +288,7 @@ pub(crate) fn export_patch(s: &mut Session, p: &Value) -> Result<Value> {
 
     let frame_path = write_job_file(s, &dir, "frame.png", &first)?;
     let mask_path = write_job_file(s, &dir, "mask.png", &mask_bytes)?;
-    let sidecar = job_sidecar(s, &setup, "patch", &job_id, now, size, json!({"frames": frames, "framePattern": "frame_%05d.png"}))?;
+    let sidecar = merge_sidecar(&dir, job_sidecar(s, &setup, "patch", &job_id, now, size, json!({"frameCount": frames, "framePattern": "frame_%05d.png"}))?);
     let sidecar_path =
         write_job_file(s, &dir, "patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
     s.toast(format!("Patch frames exported to {}", dir.display()));
@@ -285,7 +322,8 @@ pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
     let mask_bytes =
         filmcraft_export::still::encode(&mask, filmcraft_export::still::StillFormat::Png, 8).map_err(|e| crate::EngineError::Other(e.to_string()))?;
 
-    let (job_id, dir, now) = new_job_dir(s, &setup.cut)?;
+    let (job_id, dir) = job_dir(s, &setup)?;
+    let now = now_ms();
     if s.services.export_in_memory() {
         return Err(bad(CMD, "clip export needs a filesystem: this session writes exports in memory"));
     }
@@ -314,15 +352,18 @@ pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let frame_path = write_job_file(s, &dir, "frame.png", &frame_bytes)?;
     let mask_path = write_job_file(s, &dir, "mask.png", &mask_bytes)?;
-    let sidecar = job_sidecar(
-        s,
-        &setup,
-        "clip",
-        &job_id,
-        now,
-        (u32::try_from(img.w).unwrap_or(0), u32::try_from(img.h).unwrap_or(0)),
-        json!({"rangeFile": "range.mp4", "frames": report.frames, "audio": include_audio}),
-    )?;
+    let sidecar = merge_sidecar(
+        &dir,
+        job_sidecar(
+            s,
+            &setup,
+            "clip",
+            &job_id,
+            now,
+            (u32::try_from(img.w).unwrap_or(0), u32::try_from(img.h).unwrap_or(0)),
+            json!({"rangeFile": "range.mp4", "rangeFrames": report.frames, "audio": include_audio}),
+        )?,
+    );
     let sidecar_path =
         write_job_file(s, &dir, "patch.json", serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?.as_slice())?;
     s.toast(format!("Clip exported to {}", dir.display()));
@@ -373,6 +414,8 @@ pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
                 "frameWidth": job.frame_w,
                 "frameHeight": job.frame_h,
                 "rect": {"x": job.rect.0, "y": job.rect.1, "w": job.rect.2, "h": job.rect.3},
+                "rangeFile": job.range_file,
+                "frameCount": job.frame_count,
             }));
         }
     }
@@ -513,6 +556,7 @@ mod tests {
         let cut = cut_dir("export");
         assert_eq!(list_patches(&mut s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap()["patches"], json!([]));
         let out = export_patch(&mut s, &export_params(&cut)).unwrap();
+        assert_eq!(out["job"], "patch_001000-003000", "the folder is named by the span's timings: {out}");
         let dir = PathBuf::from(out["dir"].as_str().unwrap());
         for name in ["frame.png", "mask.png", "patch.json"] {
             assert!(dir.join(name).is_file(), "{name} was written");
@@ -602,6 +646,7 @@ mod tests {
         assert_eq!(sidecar["kind"], "clip");
         assert_eq!(sidecar["rangeFile"], "range.mp4");
         assert_eq!(sidecar["frames"], out["frames"]);
+        assert_eq!(sidecar["rangeFrames"], out["frames"]);
         assert!(out["frames"].as_u64().unwrap() >= 48, "two seconds at 24 fps: {}", out["frames"]);
         let listed = list_patches(&mut s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
         let jobs = listed["patches"].as_array().unwrap();
@@ -623,6 +668,34 @@ mod tests {
         assert_eq!(silent["audio"], false, "{silent}");
         let silent_dir = PathBuf::from(silent["dir"].as_str().unwrap());
         assert!(!has_audio(&mut s, &silent_dir.join("range.mp4")), "audio: false exports no audio stream");
+        std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn both_exports_of_a_span_share_one_timing_named_folder() {
+        let (mut s, _) = session();
+        let cut = cut_dir("shared");
+        let frames_out = export_patch(&mut s, &export_params(&cut)).unwrap();
+        let clip_out = export_clip(&mut s, &export_params(&cut)).unwrap();
+        assert_eq!(frames_out["job"], "patch_001000-003000", "{frames_out}");
+        assert_eq!(clip_out["job"], frames_out["job"], "one annotation, one folder: {clip_out}");
+        assert_eq!(clip_out["dir"], frames_out["dir"], "{clip_out}");
+        let dir = PathBuf::from(frames_out["dir"].as_str().unwrap());
+        assert!(dir.join("frame_00047.png").is_file(), "the frames survived the clip export");
+        assert!(dir.join("range.mp4").is_file(), "the clip sits beside the frames");
+        let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("patch.json")).unwrap()).unwrap();
+        assert_eq!(sidecar["kind"], "clip", "both artifacts present: {sidecar}");
+        assert_eq!(sidecar["frameCount"], 48, "{sidecar}");
+        assert_eq!(sidecar["rangeFrames"], clip_out["frames"], "{sidecar}");
+        assert_eq!(sidecar["frames"], 48, "the legacy count follows the PNG frames: {sidecar}");
+        // Re-exporting either kind reuses the folder instead of minting a new one.
+        let again = export_patch(&mut s, &export_params(&cut)).unwrap();
+        assert_eq!(again["job"], frames_out["job"], "{again}");
+        let listed = list_patches(&mut s, &json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        let jobs = listed["patches"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1, "still one job for the span: {jobs:?}");
+        assert_eq!(jobs[0]["rangeFile"], "range.mp4", "{jobs:?}");
+        assert_eq!(jobs[0]["frameCount"], 48, "{jobs:?}");
         std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
     }
 
