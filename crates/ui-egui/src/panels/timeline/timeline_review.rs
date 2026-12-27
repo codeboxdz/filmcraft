@@ -22,6 +22,9 @@ use super::Layout;
 const LANE_H: f32 = 18.0;
 const HIT_LANE_H: f32 = 18.0;
 const WAVE_H: f32 = 24.0;
+/// Height of the Shots lane strip. The lane is commented out (see `paint`/`interact` below);
+/// the constant stays so re-enabling is restoring the call sites and the height terms.
+#[allow(dead_code)]
 const SHOT_H: f32 = 14.0;
 const MAX_BAND_H: f32 = 144.0;
 /// Hit width of an annotation handle. Both handles stay inside their own span, so they cannot
@@ -36,15 +39,17 @@ fn all_topic_slugs() -> impl Iterator<Item = &'static str> {
 
 /// The band's height for the current annotations, capped so the tracks keep most of the panel.
 pub(crate) fn band_height(app: &FilmcraftApp) -> f32 {
-    HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H) + WAVE_H + SHOT_H
+    // No SHOT_H term: the Shots lane is commented out, so no strip is reserved for it.
+    HIT_LANE_H + (lanes(app).len() as f32 * LANE_H).min(MAX_BAND_H) + WAVE_H
 }
 
 /// The four bands of the review area, top to bottom: hits, annotation lanes, waveform, shots. One
 /// place decides the geometry so painting, interaction and wheel scrolling cannot disagree.
+/// The shots band is zero-height while the lane is commented out (see `paint`).
 fn split(whole: Rect) -> (Rect, Rect, Rect, Rect) {
     let hits_bottom = (whole.min.y + HIT_LANE_H).min(whole.max.y);
     let hits = Rect::from_min_max(whole.min, pos2(whole.max.x, hits_bottom));
-    let shots_top = (whole.max.y - SHOT_H).max(hits_bottom);
+    let shots_top = whole.max.y;
     let wave_top = (shots_top - WAVE_H).max(hits_bottom);
     let lanes = Rect::from_min_max(pos2(whole.min.x, hits_bottom), pos2(whole.max.x, wave_top));
     let wave = Rect::from_min_max(pos2(whole.min.x, wave_top), pos2(whole.max.x, shots_top));
@@ -316,10 +321,12 @@ pub(crate) fn paint(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &La
     if whole.height() <= 0.0 {
         return;
     }
-    let (hit_band, band, wave_band, shot_band) = split(whole);
+    let (hit_band, band, wave_band, _shot_band) = split(whole);
     paint_hits(app, painter, layout, hit_band, t);
     paint_wave(app, painter, layout, wave_band, t);
-    paint_shots(app, painter, layout, shot_band, t);
+    // Shots lane disabled (owner request): to bring it back, uncomment this call, the
+    // `interact_shots` call in `interact`, and restore SHOT_H in `band_height`/`split`.
+    // paint_shots(app, painter, layout, _shot_band, t);
     if band.height() <= 0.0 {
         return;
     }
@@ -524,7 +531,9 @@ fn shot_ticks(app: &FilmcraftApp, layout: &Layout) -> Vec<(usize, i64, f32)> {
 }
 
 /// The shots strip: one tick at the first frame of each new shot. A scan that is stale (the proxy
-/// changed) draws nothing and says so in the label.
+/// changed) draws nothing and says so in the label. Kept intact while the lane is commented out
+/// (see `paint`); the `allow` goes away when it is re-enabled.
+#[allow(dead_code)]
 fn paint_shots(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &Layout, band: Rect, t: Tokens) {
     if band.height() <= 0.0 {
         return;
@@ -542,7 +551,9 @@ fn paint_shots(app: &mut FilmcraftApp, painter: &egui::Painter, layout: &Layout,
 }
 
 /// A click on a shot start seeks to that frame, through the same frame-accurate rule as every other
-/// lane. Registered after the Timeline's own interaction so the tick wins its few pixels.
+/// lane. Registered after the Timeline's own interaction so the tick wins its few pixels. Kept
+/// intact while the lane is commented out (see `paint`).
+#[allow(dead_code)]
 fn interact_shots(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layout, band: Rect) {
     if band.height() <= 0.0 {
         return;
@@ -586,7 +597,7 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
     if whole.height() <= 0.0 {
         return;
     }
-    let (hit_band, band, _, shot_band) = split(whole);
+    let (hit_band, band, _, _shot_band) = split(whole);
     app.tl.review_hover_handle = None;
     if crate::framework::escape_pressed(ui.ctx())
         && let Some(drag) = app.tl.review_drag.as_mut()
@@ -614,7 +625,8 @@ pub(crate) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, layout: &Layou
             crate::panels::review::seek_ms(app, hit.start_ms);
         }
     }
-    interact_shots(app, ui, layout, shot_band);
+    // Shots lane disabled (owner request), see `paint`.
+    // interact_shots(app, ui, layout, _shot_band);
     if band.height() <= 0.0 {
         return;
     }
@@ -791,7 +803,8 @@ mod tests {
         let (hits, lanes, wave, shots) = split(whole);
         assert_eq!((hits.min.y, shots.max.y), (whole.min.y, whole.max.y));
         assert!(hits.max.y <= lanes.min.y && lanes.max.y <= wave.min.y && wave.max.y <= shots.min.y);
-        assert_eq!((wave.height(), shots.height()), (WAVE_H, SHOT_H));
+        // The Shots lane is commented out: zero-height band, waveform keeps its full height.
+        assert_eq!((wave.height(), shots.height()), (WAVE_H, 0.0));
         // An area too small for every band never gives a band a negative height.
         let tiny = split(Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 10.0)));
         assert!([tiny.0, tiny.1, tiny.2, tiny.3].iter().all(|r| r.height() >= 0.0));
