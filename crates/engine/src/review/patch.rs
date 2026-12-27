@@ -423,10 +423,54 @@ pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"patches": jobs}))
 }
 
+/// Copy a picked result file into the job folder it belongs to (as `result<ext>`, suffixed on
+/// collision; a file already there under that name is used in place) and return the copy's path,
+/// its file name, and whether a copy was made. The episode then carries its patch results with it
+/// instead of referencing wherever the external tool left the file.
+fn copy_result_into_job(s: &Session, dir: &Path, source: &str, cmd: &str) -> Result<(String, String, bool)> {
+    let ext = Path::new(source).extension().and_then(|e| e.to_str()).unwrap_or("");
+    let name_for = |n: u64| {
+        if ext.is_empty() {
+            if n == 0 { "result".to_string() } else { format!("result_{n}") }
+        } else if n == 0 {
+            format!("result.{ext}")
+        } else {
+            format!("result_{n}.{ext}")
+        }
+    };
+    let source_path = Path::new(source);
+    let source_canon = source_path.canonicalize().ok();
+    let mut n = 0u64;
+    let (dest, already) = loop {
+        let candidate = dir.join(name_for(n));
+        match candidate.canonicalize() {
+            // The picked file already is the copy in the job folder: use it where it lies.
+            Ok(canon) if source_canon.as_ref() == Some(&canon) => break (candidate, true),
+            Ok(_) => n += 1,
+            Err(_) => break (candidate, false),
+        }
+    };
+    let name = name_for(n);
+    if already {
+        return Ok((dest.to_string_lossy().into_owned(), name, false));
+    }
+    if s.services.export_in_memory() {
+        let bytes = s.services.read_file(source).map_err(|e| bad(cmd, format!("could not read the result {source}: {e}")))?;
+        let written = write_job_file(s, dir, &name, &bytes)?;
+        Ok((written, name, true))
+    } else {
+        std::fs::copy(source_path, &dest).map_err(|e| bad(cmd, format!("could not copy the result into {}: {e}", dir.display())))?;
+        Ok((dest.to_string_lossy().into_owned(), name, true))
+    }
+}
+
 /// Import a patch or clip result and place it over the main track for the job's span. The result
 /// goes on a new video track; its audio follows onto a new audio track only when `audio` is true
 /// (the still flow's default stays off). A result longer than the span is trimmed to it; a shorter
-/// one holds its last frame to the span end (the placement duration), reported as `shorter`.
+/// one holds its last frame to the span end (the placement duration), reported as `shorter`. When
+/// the result belongs to a job, it is first copied into the job folder (`result<ext>`) and the
+/// copy is imported, so the episode folder carries it; `(job, rect, start, end)` with no job
+/// imports the picked file where it lies.
 pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.patchApply";
     let cut = cut_dir(p)?;
@@ -452,7 +496,12 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
     if end <= start || start < Tick::ZERO {
         return Err(bad(CMD, "endTick must be after startTick"));
     }
-    let imported = s.execute("file.import", json!({"paths": [path]}))?;
+    // A job's result is copied into its folder first, so the episode carries it with the span.
+    let (dest_path, result_file, result_copied) = match &job {
+        Some(job) => copy_result_into_job(s, &job.dir, path, CMD)?,
+        None => (path.to_string(), Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), false),
+    };
+    let imported = s.execute("file.import", json!({"paths": [dest_path]}))?;
     let item = imported["items"].as_array().and_then(|a| a.first()).and_then(Value::as_u64).ok_or_else(|| bad(CMD, "the result did not import"))?;
     let item_id = filmcraft_project::ItemId(item);
     let span = end - start;
@@ -488,6 +537,17 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
         transform = json!({"position": center, "scale": scale});
         fit = "contain";
     }
+    // Record the copied result in the job's sidecar, so the folder says what it now holds.
+    if let Some(job) = &job {
+        let sidecar_path = job.dir.join("patch.json");
+        if let Ok(bytes) = s.services.read_file(&sidecar_path.to_string_lossy())
+            && let Ok(mut sidecar) = serde_json::from_slice::<Value>(&bytes)
+        {
+            sidecar["resultFile"] = json!(result_file.clone());
+            let bytes = serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+            write_job_file(s, &job.dir, "patch.json", &bytes)?;
+        }
+    }
     s.toast("Patch result placed over the main track.".to_string());
     Ok(json!({
         "job": job.as_ref().map(|j| j.id.clone()),
@@ -502,6 +562,8 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
         "shorter": shorter,
         "fit": fit,
         "transform": transform,
+        "resultFile": result_file,
+        "resultCopied": result_copied,
     }))
 }
 
@@ -621,6 +683,13 @@ mod tests {
         assert_eq!(applied["fit"], "contain");
         assert_eq!(applied["transform"]["position"], json!([64.0, 36.0]));
         assert_eq!(applied["transform"]["scale"], json!(100.0));
+        // The result was copied into the job folder and the copy is what got placed.
+        assert_eq!(applied["resultFile"], "result.png", "{applied}");
+        assert_eq!(applied["resultCopied"], true, "{applied}");
+        let job_dir = PathBuf::from(out["dir"].as_str().unwrap());
+        assert!(job_dir.join("result.png").is_file(), "the episode folder now carries the result");
+        let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(job_dir.join("patch.json")).unwrap()).unwrap();
+        assert_eq!(sidecar["resultFile"], "result.png", "{sidecar}");
         let seq = s.active_sequence().unwrap();
         let top = &seq.video_tracks.last().expect("a video track").items;
         assert_eq!(top.len(), 1, "the result sits alone on the topmost track over V1");
@@ -717,6 +786,32 @@ mod tests {
         assert_eq!(seq.video_tracks.last().unwrap().items[0].range().start, FrameRate::FPS_24.tick_of(24));
         assert_eq!(seq.video_tracks.last().unwrap().items[0].range().end(), FrameRate::FPS_24.tick_of(72));
         assert!(seq.audio_tracks.iter().any(|t| t.items.len() == 1), "its audio sits on a new audio track");
+        std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn apply_uses_a_result_already_in_the_job_folder_and_suffixes_collisions() {
+        let (mut s, _) = session();
+        let cut = cut_dir("copy");
+        let out = export_patch(&mut s, &export_params(&cut)).unwrap();
+        let job = out["job"].as_str().unwrap().to_string();
+        let dir = PathBuf::from(out["dir"].as_str().unwrap());
+        // Already in the job folder under the copy name: used in place, nothing copied.
+        let in_place = dir.join("result.png");
+        image::RgbaImage::from_pixel(128, 72, image::Rgba([200, 40, 40, 255])).save(&in_place).unwrap();
+        let applied = s.execute("review.patchApply", json!({"cutDir": cut.to_str().unwrap(), "job": job, "path": in_place.to_str().unwrap()})).unwrap();
+        assert_eq!(applied["resultCopied"], false, "{applied}");
+        assert_eq!(applied["resultFile"], "result.png", "{applied}");
+        assert!(!dir.join("result_1.png").exists());
+        // A same-named result from elsewhere collides, so it lands as result_1.png.
+        let elsewhere = cut.join("result.png");
+        image::RgbaImage::from_pixel(128, 72, image::Rgba([40, 200, 40, 255])).save(&elsewhere).unwrap();
+        let applied = s.execute("review.patchApply", json!({"cutDir": cut.to_str().unwrap(), "job": job, "path": elsewhere.to_str().unwrap()})).unwrap();
+        assert_eq!(applied["resultCopied"], true, "{applied}");
+        assert_eq!(applied["resultFile"], "result_1.png", "{applied}");
+        assert!(dir.join("result_1.png").is_file());
+        let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("patch.json")).unwrap()).unwrap();
+        assert_eq!(sidecar["resultFile"], "result_1.png", "{sidecar}");
         std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
     }
 
