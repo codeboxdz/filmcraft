@@ -987,7 +987,7 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
                 rect["h"].as_i64().unwrap_or(0),
             );
             let imported = job["resultFile"].as_str().map(str::to_string);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let r = ui.label(&text);
                 app.auto.add_response(&format!("review.patch.row.{id}"), &r, tl!("Patch job"));
                 if kind == "clip" {
@@ -1019,6 +1019,13 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
                             app.ui.review_panel = state;
                         },
                     );
+                }
+                let seek = ui.button(tl!("Skip to annotation"));
+                app.auto.add_response(&format!("review.patch.seek.{id}"), &seek, tl!("Skip to annotation"));
+                if seek.clicked() {
+                    let tick = job["startTick"].as_i64().unwrap_or(0);
+                    let ms = i64::try_from(i128::from(tick) * 1_000 / i128::from(filmcraft_time::TICKS_PER_SECOND)).unwrap_or(i64::MAX);
+                    crate::panels::review::seek_ms(app, ms);
                 }
             });
             // An imported result gets its own row: badge plus Remove, clear of the job line above.

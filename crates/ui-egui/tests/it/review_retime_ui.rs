@@ -616,6 +616,11 @@ fn patch_preset_export_and_apply_round_trip() {
     d.frames(3);
     assert!(d.has(&format!("review.patch.imported.{job_id}")), "the panel shows the result is imported");
     assert!(d.has(&format!("review.patch.remove.{job_id}")), "the panel offers removing the result");
+    assert!(d.has(&format!("review.patch.seek.{job_id}")), "the panel offers skipping to the annotation");
+    d.exec("playhead.set", serde_json::json!({"frame": 200}));
+    click_in_review_panel(&mut d, &format!("review.patch.seek.{job_id}"));
+    d.frames(3);
+    assert_eq!(d.harness.state().session.playhead().0, sidecar["startTick"].as_i64().unwrap(), "the playhead jumped to the annotation span start");
     click_in_review_panel(&mut d, &format!("review.patch.remove.{job_id}"));
     d.frames(3);
     assert!(!d.has(&format!("review.patch.imported.{job_id}")), "after removal the panel no longer shows it imported");
