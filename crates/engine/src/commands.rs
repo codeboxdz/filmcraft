@@ -4374,6 +4374,8 @@ fn build() -> Vec<CommandSpec> {
         always,
         crate::review::patch::apply_patch
     ));
+    v.push(cmd!("review.patchRestore", "Restore patch results", [], None, r#"{"cutDir":path}"#, always, crate::review::patch::restore_patch_results));
+    v.push(cmd!("review.patchRemove", "Remove patch result", [], None, r#"{"cutDir":path,"job":str}"#, always, crate::review::patch::remove_patch_result));
     v.push(cmd!(
         "review.clipExport",
         "Export clip range",

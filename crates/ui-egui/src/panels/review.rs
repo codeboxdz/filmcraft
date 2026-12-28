@@ -342,6 +342,19 @@ fn open_video(app: &mut FilmcraftApp, state: &mut State, detail: &CutDetail) {
     };
     if let Err(e) = app.session.execute("file.newSequence", json!({"name": detail.summary.id, "fromItem": item})) {
         state.message = format!("The sequence could not be created: {e}");
+        return;
+    }
+    // Patch results live in the cut folder, so a freshly loaded sequence gets them back like
+    // annotations do, instead of only existing in whichever project session placed them.
+    match app.session.execute("review.patchRestore", json!({"cutDir": state.cut_path.trim()})) {
+        Ok(v) => {
+            let restored = v["restored"].as_u64().unwrap_or(0);
+            if restored > 0 {
+                state.message = tlf!("{restored} patch result(s) restored onto the timeline.", restored = restored).to_string();
+            }
+            refresh_patches(app, state);
+        }
+        Err(e) => state.message = format!("Patch results could not be restored: {e}"),
     }
 }
 
@@ -973,6 +986,7 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
                 rect["w"].as_i64().unwrap_or(0),
                 rect["h"].as_i64().unwrap_or(0),
             );
+            let imported = job["resultFile"].as_str().map(str::to_string);
             ui.horizontal(|ui| {
                 let r = ui.label(&text);
                 app.auto.add_response(&format!("review.patch.row.{id}"), &r, tl!("Patch job"));
@@ -983,8 +997,12 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
                 let cut = state.cut_path.trim().to_string();
                 let job_id = id.to_string();
                 let audio = state.patch_audio;
-                let b = ui.button(tl!("Import result…"));
-                app.auto.add_response(&format!("review.patch.apply.{id}"), &b, tl!("Import patch result"));
+                let b = ui.button(if imported.is_some() { tl!("Change result…") } else { tl!("Import result…") });
+                app.auto.add_response(
+                    &format!("review.patch.apply.{id}"),
+                    &b,
+                    if imported.is_some() { tl!("Change patch result") } else { tl!("Import patch result") },
+                );
                 if b.clicked() {
                     app.pick_ui(
                         crate::native_dialogs::FileDialog::open_file(tl!("Patch result"), &["png", "jpg", "jpeg", "tiff", "bmp", "mp4", "mov", "mkv", "webm"]),
@@ -1003,6 +1021,24 @@ fn patches_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State)
                     );
                 }
             });
+            // An imported result gets its own row: badge plus Remove, clear of the job line above.
+            if let Some(file) = &imported {
+                ui.horizontal(|ui| {
+                    let r = ui.label(egui::RichText::new(tlf!("Imported: {file}", file = file)).color(t.render_green));
+                    app.auto.add_response(&format!("review.patch.imported.{id}"), &r, tl!("Imported patch result"));
+                    let remove = ui.button(tl!("Remove result"));
+                    app.auto.add_response(&format!("review.patch.remove.{id}"), &remove, tl!("Remove result"));
+                    if remove.clicked() {
+                        match app.session.execute("review.patchRemove", json!({"cutDir": state.cut_path.trim(), "job": id})) {
+                            Ok(_) => {
+                                state.message = tl!("Patch result removed.").to_string();
+                                refresh_patches(app, state);
+                            }
+                            Err(e) => state.message = e.to_string(),
+                        }
+                    }
+                });
+            }
         }
     });
 }

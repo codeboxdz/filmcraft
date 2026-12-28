@@ -16,7 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
-use filmcraft_time::Tick;
+use filmcraft_project::{ItemId, MediaRef, Project};
+use filmcraft_time::{Tick, TimeRange};
 use serde_json::{Value, json};
 
 use crate::commands::bad;
@@ -39,6 +40,10 @@ struct Job {
     range_file: Option<String>,
     /// How many per-frame PNGs the span was exported as, when it was.
     frame_count: Option<u64>,
+    /// The imported result's file name inside the folder, when one was imported.
+    result_file: Option<String>,
+    /// Whether the imported result brought its audio onto the timeline.
+    result_audio: bool,
 }
 
 fn patches_dir(cut: &Path) -> PathBuf {
@@ -65,6 +70,8 @@ fn parse_job(job: &Value, dir: &Path) -> Result<Job> {
         created_ms: job.get("createdMs").and_then(Value::as_i64).unwrap_or(0),
         range_file: job.get("rangeFile").and_then(Value::as_str).map(str::to_string),
         frame_count: job.get("frameCount").and_then(Value::as_u64),
+        result_file: job.get("resultFile").and_then(Value::as_str).map(str::to_string),
+        result_audio: job.get("resultAudio").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -387,11 +394,9 @@ pub(crate) fn export_clip(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// List a cut's patch jobs, newest first. A cut with no patches directory lists none.
-pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
-    let _ = s;
-    let cut = cut_dir(p)?;
-    let root = patches_dir(&cut);
+/// Every patch job folder under a cut, newest first. A cut with no patches directory has none.
+fn jobs_in(cut: &Path) -> Vec<Job> {
+    let root = patches_dir(cut);
     let mut jobs = Vec::new();
     if root.is_dir()
         && let Ok(entries) = std::fs::read_dir(&root)
@@ -404,10 +409,24 @@ pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
             let Ok(bytes) = std::fs::read(dir.join("patch.json")) else { continue };
             let Ok(value) = serde_json::from_slice::<Value>(&bytes) else { continue };
             let Ok(job) = parse_job(&value, &dir) else { continue };
-            jobs.push(json!({
+            jobs.push(job);
+        }
+    }
+    jobs.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| b.id.cmp(&a.id)));
+    jobs
+}
+
+/// List a cut's patch jobs, newest first. A cut with no patches directory lists none.
+pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
+    let _ = s;
+    let cut = cut_dir(p)?;
+    let jobs: Vec<Value> = jobs_in(&cut)
+        .iter()
+        .map(|job| {
+            json!({
                 "job": job.id,
                 "kind": job.kind,
-                "dir": dir.to_string_lossy(),
+                "dir": job.dir.to_string_lossy(),
                 "createdMs": job.created_ms,
                 "startTick": job.start.0,
                 "endTick": job.end.0,
@@ -416,10 +435,11 @@ pub(crate) fn list_patches(s: &mut Session, p: &Value) -> Result<Value> {
                 "rect": {"x": job.rect.0, "y": job.rect.1, "w": job.rect.2, "h": job.rect.3},
                 "rangeFile": job.range_file,
                 "frameCount": job.frame_count,
-            }));
-        }
-    }
-    jobs.sort_by(|a, b| b["createdMs"].as_i64().cmp(&a["createdMs"].as_i64()).then_with(|| b["job"].as_str().cmp(&a["job"].as_str())));
+                "resultFile": job.result_file,
+                "resultAudio": job.result_audio,
+            })
+        })
+        .collect();
     Ok(json!({"patches": jobs}))
 }
 
@@ -464,12 +484,111 @@ fn copy_result_into_job(s: &Session, dir: &Path, source: &str, cmd: &str) -> Res
     }
 }
 
+/// The on-disk path a media item was imported from, when it is a file item.
+fn media_file_path(project: &Project, item: ItemId) -> Option<PathBuf> {
+    match project.item(item).map(|pi| &pi.kind) {
+        Some(filmcraft_project::ItemKind::Media(m)) => match &m.media {
+            MediaRef::File { path } => Some(PathBuf::from(path)),
+            MediaRef::Generator(_) => None,
+        },
+        _ => None,
+    }
+}
+
+/// The clips in `seq_id` that play the file at `result_path` over `[start, end]`: how an imported
+/// patch result is found again on a reopened timeline, by its copied file in the job folder.
+fn placed_result_clips(project: &Project, seq_id: ItemId, result_path: &Path, start: Tick, end: Tick) -> Vec<filmcraft_project::ClipId> {
+    let Some(seq) = project.sequence(seq_id) else { return Vec::new() };
+    let normalize = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let target = normalize(result_path);
+    let span = TimeRange::from_bounds(start, end);
+    let mut out = Vec::new();
+    for tr in seq.all_tracks() {
+        for item in &tr.items {
+            if item.range().overlaps(&span)
+                && let Some(path) = media_file_path(project, item.item)
+                && normalize(&path) == target
+            {
+                out.push(item.id);
+            }
+        }
+    }
+    out
+}
+
+/// Delete a placed result's clips from the active sequence (one undo step). Returns how many
+/// clips were removed; the empty tracks they sat on are left for the user to delete.
+fn remove_result_clips(s: &mut Session, seq_id: ItemId, result_path: &Path, start: Tick, end: Tick) -> Result<usize> {
+    let clips = placed_result_clips(&s.project, seq_id, result_path, start, end);
+    if clips.is_empty() {
+        return Ok(0);
+    }
+    let removed = s.edit_sequence("Remove patch result", |q, _ctx, _| Ok(filmcraft_edit::delete_items(q, &clips)))?;
+    Ok(removed)
+}
+
+/// Mutate a job folder's `patch.json` in place (best-effort: a sidecar that cannot be read is
+/// left alone rather than clobbered).
+fn edit_sidecar(s: &Session, dir: &Path, mutate: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Result<()> {
+    let path = dir.join("patch.json");
+    let Ok(bytes) = s.services.read_file(&path.to_string_lossy()) else { return Ok(()) };
+    let Ok(mut sidecar) = serde_json::from_slice::<Value>(&bytes) else { return Ok(()) };
+    let Some(map) = sidecar.as_object_mut() else { return Ok(()) };
+    mutate(map);
+    let bytes = serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    write_job_file(s, dir, "patch.json", &bytes)?;
+    Ok(())
+}
+
+/// Place an imported result item over `[start, end]` on a new video track (and a new audio track
+/// when `audio`), fitting it into `rect` when its size differs from the frame. Returns the placed
+/// video clip, the audio clip when placed, the fit kind, and the transform when fitted.
+#[allow(clippy::too_many_arguments)]
+fn place_result(
+    s: &mut Session,
+    item: u64,
+    rect: (i64, i64, i64, i64),
+    start: Tick,
+    end: Tick,
+    audio: bool,
+    frame_w: i64,
+    frame_h: i64,
+    cmd: &str,
+) -> Result<(u64, Option<u64>, &'static str, Value)> {
+    let span = end - start;
+    let mut place = json!({"item": item, "track": "new", "time": start.0, "duration": span.0, "video": true, "audio": audio});
+    if audio {
+        place["audioTrack"] = json!("new");
+    }
+    let placed = s.execute("timeline.place", place)?;
+    let clips: Vec<u64> = placed["clips"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+    let clip = *clips.first().ok_or_else(|| bad(cmd, "the result was not placed"))?;
+    let size = s.project.source_size(ItemId(item));
+    let mut transform = Value::Null;
+    let mut fit = "full-frame";
+    if let Some((res_w, res_h)) = size
+        && (i64::from(res_w), i64::from(res_h)) != (frame_w, frame_h)
+    {
+        // Fitted inside the rectangle (a crop result lands exactly on it): the Motion Position is
+        // where the source's anchor (its centre, by default) sits in sequence pixels, and Scale is
+        // a percentage of the source's own pixels.
+        let scale = 100.0 * (rect.2 as f64 / res_w.max(1) as f64).min(rect.3 as f64 / res_h.max(1) as f64);
+        let center = [rect.0 as f64 + rect.2 as f64 / 2.0, rect.1 as f64 + rect.3 as f64 / 2.0];
+        s.execute("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "position", "value": center}))?;
+        s.execute("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "scale", "value": scale}))?;
+        transform = json!({"position": center, "scale": scale});
+        fit = "contain";
+    }
+    Ok((clip, clips.get(1).copied(), fit, transform))
+}
+
 /// Import a patch or clip result and place it over the main track for the job's span. The result
 /// goes on a new video track; its audio follows onto a new audio track only when `audio` is true
 /// (the still flow's default stays off). A result longer than the span is trimmed to it; a shorter
 /// one holds its last frame to the span end (the placement duration), reported as `shorter`. When
 /// the result belongs to a job, it is first copied into the job folder (`result<ext>`) and the
-/// copy is imported, so the episode folder carries it; `(job, rect, start, end)` with no job
+/// copy is imported, so the episode folder carries it; re-applying replaces the previously
+/// placed result instead of stacking another beside it. `(job, rect, start, end)` with no job
 /// imports the picked file where it lies.
 pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "review.patchApply";
@@ -501,9 +620,16 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
         Some(job) => copy_result_into_job(s, &job.dir, path, CMD)?,
         None => (path.to_string(), Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), false),
     };
+    // Re-applying (Change result) replaces the previously placed result instead of stacking
+    // another copy beside it: take the old placed clips off before the new one goes on.
+    if let Some(job) = &job
+        && let Some(previous) = &job.result_file
+    {
+        remove_result_clips(s, seq_id, &job.dir.join(previous), start, end)?;
+    }
     let imported = s.execute("file.import", json!({"paths": [dest_path]}))?;
     let item = imported["items"].as_array().and_then(|a| a.first()).and_then(Value::as_u64).ok_or_else(|| bad(CMD, "the result did not import"))?;
-    let item_id = filmcraft_project::ItemId(item);
+    let item_id = ItemId(item);
     let span = end - start;
     let result_len = s
         .project
@@ -514,39 +640,14 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .unwrap_or(span);
     let shorter = result_len < span;
-    let mut place = json!({"item": item, "track": "new", "time": start.0, "duration": span.0, "video": true, "audio": audio});
-    if audio {
-        place["audioTrack"] = json!("new");
-    }
-    let placed = s.execute("timeline.place", place)?;
-    let clips: Vec<u64> = placed["clips"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-    let clip = *clips.first().ok_or_else(|| bad(CMD, "the result was not placed"))?;
+    let (clip, audio_clip, fit, transform) = place_result(s, item, rect, start, end, audio, frame_w, frame_h, CMD)?;
     let size = s.project.source_size(item_id);
-    let mut transform = Value::Null;
-    let mut fit = "full-frame";
-    if let Some((res_w, res_h)) = size
-        && (i64::from(res_w), i64::from(res_h)) != (frame_w, frame_h)
-    {
-        // Fitted inside the rectangle (a crop result lands exactly on it): the Motion Position is
-        // where the source's anchor (its centre, by default) sits in sequence pixels, and Scale is
-        // a percentage of the source's own pixels.
-        let scale = 100.0 * (rect.2 as f64 / res_w.max(1) as f64).min(rect.3 as f64 / res_h.max(1) as f64);
-        let center = [rect.0 as f64 + rect.2 as f64 / 2.0, rect.1 as f64 + rect.3 as f64 / 2.0];
-        s.execute("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "position", "value": center}))?;
-        s.execute("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "scale", "value": scale}))?;
-        transform = json!({"position": center, "scale": scale});
-        fit = "contain";
-    }
     // Record the copied result in the job's sidecar, so the folder says what it now holds.
     if let Some(job) = &job {
-        let sidecar_path = job.dir.join("patch.json");
-        if let Ok(bytes) = s.services.read_file(&sidecar_path.to_string_lossy())
-            && let Ok(mut sidecar) = serde_json::from_slice::<Value>(&bytes)
-        {
-            sidecar["resultFile"] = json!(result_file.clone());
-            let bytes = serde_json::to_vec_pretty(&sidecar).map_err(|e| crate::EngineError::Other(e.to_string()))?;
-            write_job_file(s, &job.dir, "patch.json", &bytes)?;
-        }
+        edit_sidecar(s, &job.dir, |m| {
+            m.insert("resultFile".to_string(), json!(result_file.clone()));
+            m.insert("resultAudio".to_string(), json!(audio));
+        })?;
     }
     s.toast("Patch result placed over the main track.".to_string());
     Ok(json!({
@@ -554,7 +655,7 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
         "kind": job.as_ref().map(|j| j.kind.clone()),
         "item": item,
         "clip": clip,
-        "audioClip": clips.get(1).copied(),
+        "audioClip": audio_clip,
         "startTick": start.0,
         "endTick": end.0,
         "resultSize": size.map(|(w, h)| json!([w, h])),
@@ -564,7 +665,66 @@ pub(crate) fn apply_patch(s: &mut Session, p: &Value) -> Result<Value> {
         "transform": transform,
         "resultFile": result_file,
         "resultCopied": result_copied,
+        "resultAudio": audio,
     }))
+}
+
+/// Re-place every imported patch result of a cut onto the active sequence: for each job whose
+/// sidecar names a `resultFile` still in its folder and not already placed over its span, import
+/// the copy and place it as `review.patchApply` did (audio when the sidecar recorded it). This
+/// is what makes patch results survive close/reopen like annotations do — they reload from the
+/// cut folder when the cut's sequence is loaded, instead of living only in the saved project.
+pub(crate) fn restore_patch_results(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.patchRestore";
+    let cut = cut_dir(p)?;
+    let Some(seq_id) = s.state.active_sequence else {
+        return Err(bad(CMD, "open the cut's sequence first: patch results are placed on its timeline"));
+    };
+    let seq = s.project.sequence(seq_id).ok_or_else(|| bad(CMD, "the active sequence is unavailable"))?;
+    let (frame_w, frame_h) = (i64::from(seq.settings.width), i64::from(seq.settings.height));
+    let mut restored: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for job in jobs_in(&cut) {
+        let Some(result_file) = &job.result_file else { continue };
+        let result_path = job.dir.join(result_file);
+        if !result_path.is_file() || !placed_result_clips(&s.project, seq_id, &result_path, job.start, job.end).is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let imported = s.execute("file.import", json!({"paths": [result_path.to_string_lossy()]}))?;
+        let Some(item) = imported["items"].as_array().and_then(|a| a.first()).and_then(Value::as_u64) else {
+            skipped += 1;
+            continue;
+        };
+        place_result(s, item, job.rect, job.start, job.end, job.result_audio, frame_w, frame_h, CMD)?;
+        restored.push(job.id.clone());
+    }
+    Ok(json!({"restored": restored.len(), "skipped": skipped, "jobs": restored}))
+}
+
+/// Take a job's imported result back off the timeline and forget it in the sidecar (the copied
+/// file stays in the job folder, so re-importing it later is still one pick). With no sequence
+/// open the timeline part has nothing to remove and only the record is cleared.
+pub(crate) fn remove_patch_result(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "review.patchRemove";
+    let cut = cut_dir(p)?;
+    let Some(id) = p.get("job").and_then(Value::as_str).filter(|v| !v.trim().is_empty()) else {
+        return Err(bad(CMD, "need job"));
+    };
+    let job = read_job(&cut, id)?;
+    let Some(result_file) = job.result_file.clone() else {
+        return Err(bad(CMD, format!("patch job {id} has no imported result")));
+    };
+    let mut removed = 0;
+    if let Some(seq_id) = s.state.active_sequence {
+        removed = remove_result_clips(s, seq_id, &job.dir.join(&result_file), job.start, job.end)?;
+    }
+    edit_sidecar(s, &job.dir, |m| {
+        m.remove("resultFile");
+        m.remove("resultAudio");
+    })?;
+    s.toast("Patch result removed.".to_string());
+    Ok(json!({"job": id, "removed": removed, "resultFile": result_file}))
 }
 
 #[cfg(test)]
@@ -812,6 +972,54 @@ mod tests {
         assert!(dir.join("result_1.png").is_file());
         let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("patch.json")).unwrap()).unwrap();
         assert_eq!(sidecar["resultFile"], "result_1.png", "{sidecar}");
+        // Changing the result replaced the first placement instead of stacking beside it.
+        assert_eq!(clips_from(&s, &dir), 1, "only the latest result is placed");
+        std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
+    }
+
+    /// How many clips in the active sequence play media from inside `dir` (a patch job folder).
+    fn clips_from(s: &Session, dir: &Path) -> usize {
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        s.active_sequence()
+            .unwrap()
+            .all_tracks()
+            .flat_map(|t| &t.items)
+            .filter(|item| {
+                matches!(s.project.item(item.item).map(|pi| &pi.kind), Some(filmcraft_project::ItemKind::Media(m)) if matches!(&m.media, filmcraft_project::MediaRef::File { path } if Path::new(path).canonicalize().unwrap_or_else(|_| PathBuf::from(path)).starts_with(&dir)))
+            })
+            .count()
+    }
+
+    #[test]
+    fn restore_replaces_imported_results_on_a_fresh_sequence_and_remove_takes_them_off() {
+        let (mut s, _) = session();
+        let cut = cut_dir("restore");
+        let out = export_patch(&mut s, &export_params(&cut)).unwrap();
+        let job = out["job"].as_str().unwrap().to_string();
+        let dir = PathBuf::from(out["dir"].as_str().unwrap());
+        let result = cut.join("result.png");
+        image::RgbaImage::from_pixel(128, 72, image::Rgba([200, 40, 40, 255])).save(&result).unwrap();
+        s.execute("review.patchApply", json!({"cutDir": cut.to_str().unwrap(), "job": job, "path": result.to_str().unwrap()})).unwrap();
+        assert_eq!(clips_from(&s, &dir), 1, "the result is placed");
+
+        // Reopen: a fresh sequence (what Load video makes) has no patch clips yet, and restore
+        // puts the imported result back from the job folder, like annotations reload.
+        s.execute("file.newSequence", json!({"name": "Reopen", "width": 128, "height": 72, "fps": 24})).unwrap();
+        assert_eq!(clips_from(&s, &dir), 0, "a fresh sequence starts without patch clips");
+        let restored = s.execute("review.patchRestore", json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        assert_eq!(restored["restored"], 1, "{restored}");
+        assert_eq!(clips_from(&s, &dir), 1, "the result is back on the timeline");
+        let again = s.execute("review.patchRestore", json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        assert_eq!(again["restored"], 0, "already placed is not placed twice: {again}");
+
+        // Remove takes the placed clips off and forgets the result in the sidecar.
+        let removed = s.execute("review.patchRemove", json!({"cutDir": cut.to_str().unwrap(), "job": job})).unwrap();
+        assert_eq!(removed["removed"], 1, "{removed}");
+        assert_eq!(clips_from(&s, &dir), 0, "no placed clips remain");
+        let sidecar: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("patch.json")).unwrap()).unwrap();
+        assert!(sidecar.get("resultFile").is_none(), "the sidecar no longer names a result: {sidecar}");
+        let restored = s.execute("review.patchRestore", json!({"cutDir": cut.to_str().unwrap()})).unwrap();
+        assert_eq!(restored["restored"], 0, "a removed result does not come back: {restored}");
         std::fs::remove_dir_all(cut.parent().unwrap()).unwrap();
     }
 

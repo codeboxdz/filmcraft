@@ -610,6 +610,17 @@ fn patch_preset_export_and_apply_round_trip() {
     let motion = top.items[0].effect("motion").unwrap();
     let pos = motion.param("position").unwrap().value.clone();
     assert_eq!(pos, filmcraft_project::ParamValue::Vec2(filmcraft_geom::Vec2::new(fw as f64 / 2.0, fh as f64 / 2.0)), "centred on the rectangle");
+
+    // The job row now shows the result as imported; removing it takes the placed clip back off.
+    click_in_review_panel(&mut d, "review.patch.export");
+    d.frames(3);
+    assert!(d.has(&format!("review.patch.imported.{job_id}")), "the panel shows the result is imported");
+    assert!(d.has(&format!("review.patch.remove.{job_id}")), "the panel offers removing the result");
+    click_in_review_panel(&mut d, &format!("review.patch.remove.{job_id}"));
+    d.frames(3);
+    assert!(!d.has(&format!("review.patch.imported.{job_id}")), "after removal the panel no longer shows it imported");
+    let seq = d.harness.state().session.active_sequence().unwrap();
+    assert!(seq.video_tracks.last().unwrap().items.is_empty(), "the placed result clip was removed");
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
