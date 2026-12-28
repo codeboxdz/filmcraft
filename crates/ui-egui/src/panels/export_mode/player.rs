@@ -447,12 +447,7 @@ fn draw_sidebar(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, plan: Opt
             }
             let mut add_topic: Option<String> = None;
             let add_menu = ui.menu_button(tl!("Add rule"), |ui| {
-                for topic in afif_taxonomy::topics() {
-                    if ui.button(topic.label_en).clicked() {
-                        add_topic = Some(topic.slug.to_string());
-                        ui.close();
-                    }
-                }
+                crate::panels::review::topic_menu_items(&mut app.auto, ui, t.text_dim, |topic| add_topic = Some(topic.slug.to_string()))
             });
             app.auto.add_response("export.player.rule.add", &add_menu.response, tl!("Add profile rule"));
             if let Some(slug) = add_topic {

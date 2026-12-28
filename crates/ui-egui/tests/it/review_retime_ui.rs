@@ -804,6 +804,25 @@ fn export_player_send_to_queue_bakes_the_applied_edits() {
     let _ = std::fs::remove_dir_all(cut.parent().unwrap());
 }
 
+/// Topic menus group the 43 topics under dim category section titles (SEX, VIOLENCE, …)
+/// instead of one flat list; the titles are registered elements, one per taxonomy category.
+#[test]
+fn topic_menus_group_topics_under_category_titles() {
+    let cut = scratch_cut();
+    let mut d = Driver::open(demo_session(), builder());
+    open(&mut d, &cut);
+    assert!(d.has("review.newAnnotation.topic"), "the New annotation topic menu is in the footer");
+    d.click("review.newAnnotation.topic");
+    d.frames(3);
+    for category in afif_taxonomy::CATEGORIES {
+        assert!(d.has(&format!("review.topicMenu.section.{category}")), "section {category} is titled");
+    }
+    let sections = d.ok("ui.elements", serde_json::json!({"prefix": "review.topicMenu.section."}));
+    let labels: Vec<&str> = sections.as_array().unwrap().iter().filter_map(|e| e["label"].as_str()).collect();
+    assert!(labels.contains(&"SEX") && labels.contains(&"LANGUAGE") && labels.contains(&"CULTURE"), "titles are the uppercase category names: {labels:?}");
+    let _ = std::fs::remove_dir_all(cut.parent().unwrap());
+}
+
 /// Regression (owner-found): turning Apply on stores the playback ranges, but an annotation
 /// created afterwards only refreshed the displayed plan — the stored ranges never gained its
 /// mute, so Player playback played it aloud. Creating one through the real shortcut flow must

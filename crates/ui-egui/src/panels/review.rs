@@ -743,6 +743,29 @@ pub(crate) fn proposed_span(rate: FrameRate, playhead: Tick, mark_in: Option<Tic
     filmcraft_engine::review::default_span_ms(fps, at(playhead), marks, duration_ms)
 }
 
+/// One topic menu's items: the taxonomy's topics grouped under dim category section titles
+/// (SEX, VIOLENCE, …) with a separator between sections, calling `pick` with the chosen topic
+/// and closing the menu. Topics are stored grouped by category, so a title is emitted whenever
+/// the category changes. The titles are plain labels: they take no clicks and carry no rule.
+pub(crate) fn topic_menu_items(auto: &mut crate::automation::Registry, ui: &mut egui::Ui, heading: egui::Color32, mut pick: impl FnMut(&afif_taxonomy::Topic)) {
+    let mut category = "";
+    for topic in afif_taxonomy::topics() {
+        if topic.category != category {
+            if !category.is_empty() {
+                ui.separator();
+            }
+            let title = topic.category.to_ascii_uppercase();
+            let r = ui.label(egui::RichText::new(&title).color(heading).size(11.0));
+            auto.add_response(&format!("review.topicMenu.section.{}", topic.category), &r, &title);
+            category = topic.category;
+        }
+        if ui.button(topic.label_en).clicked() {
+            pick(topic);
+            ui.close();
+        }
+    }
+}
+
 /// Make an annotation with no suggestion behind it: pick a topic, press New annotation. The span is
 /// proposed ([`proposed_span`]) and then retimed with the handles or `[` / `]`; tier, text and state
 /// are the store's defaults, which the inspector edits.
@@ -751,14 +774,8 @@ fn new_annotation(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) 
         let open = state.detail.is_some() && app.session.active_sequence().is_some();
         let topic_label = if state.new_topic.is_empty() { tl!("Topic").to_string() } else { lane_label(&state.new_topic) };
         let mut chosen: Option<String> = None;
-        let menu = ui.menu_button(topic_label, |ui| {
-            for topic in afif_taxonomy::topics() {
-                if ui.button(topic.label_en).clicked() {
-                    chosen = Some(topic.slug.to_string());
-                    ui.close();
-                }
-            }
-        });
+        let dim = app.tokens.text_dim;
+        let menu = ui.menu_button(topic_label, |ui| topic_menu_items(&mut app.auto, ui, dim, |topic| chosen = Some(topic.slug.to_string())));
         app.auto.add_response("review.newAnnotation.topic", &menu.response, tl!("Topic of the new annotation"));
         if let Some(slug) = chosen {
             state.new_topic = slug;
@@ -1297,14 +1314,7 @@ fn inspector(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
 
         let mut next_slug = slug.to_string();
         let before = next_slug.clone();
-        let menu = ui.menu_button(lane_label(slug), |ui| {
-            for topic in afif_taxonomy::topics() {
-                if ui.button(topic.label_en).clicked() {
-                    next_slug = topic.slug.to_string();
-                    ui.close();
-                }
-            }
-        });
+        let menu = ui.menu_button(lane_label(slug), |ui| topic_menu_items(&mut app.auto, ui, t.text_dim, |topic| next_slug = topic.slug.to_string()));
         app.auto.add_response("review.inspector.topic", &menu.response, tl!("Topic"));
         if next_slug != before {
             run_annotation_command(app, state, "review.updateAnnotation", json!({"id": id, "topic": next_slug, "locale": locale}));
@@ -1592,14 +1602,8 @@ fn apply_section(app: &mut FilmcraftApp, ui: &mut egui::Ui, state: &mut State) {
                 dirty = true;
             }
             let mut chosen_topic: Option<String> = None;
-            let add = ui.menu_button(tl!("Add rule"), |ui| {
-                for topic in afif_taxonomy::topics() {
-                    if ui.button(topic.label_en).clicked() {
-                        chosen_topic = Some(topic.slug.to_string());
-                        ui.close();
-                    }
-                }
-            });
+            let add =
+                ui.menu_button(tl!("Add rule"), |ui| topic_menu_items(&mut app.auto, ui, t.text_dim, |topic| chosen_topic = Some(topic.slug.to_string())));
             app.auto.add_response("review.apply.rule.add", &add.response, tl!("Add profile rule"));
             if let Some(slug) = chosen_topic {
                 add_topic = Some(slug);
